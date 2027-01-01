@@ -5,7 +5,7 @@ second runner of the job before that touches the first one's lab), then the lab 
 One of them missing: nothing is started, what stands is taken down (fail closed)."""
 import os
 
-from . import accounts, box, box_login, desk, labside
+from . import accounts, box, box_login, demo_room, desk, labside
 
 
 class Beside:
@@ -42,7 +42,9 @@ def start(job, cmd, state, **kw):
         if desk.real_given(meta):           # never with a lab side: `desk.refusal`
             from . import realscreen
             real = realscreen.Side(job, meta, cfg)
-        b = box.worker(job, meta, cfg, login, lab or real)
+        room = demo_room.Room()
+        up.parts.append(room)
+        b = box.worker(job, meta, cfg, login, lab or real, room.path)
         if real:
             real.worker = b
             up.parts.append(real)

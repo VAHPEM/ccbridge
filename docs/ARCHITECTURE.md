@@ -736,13 +736,16 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   a folder that breaks the contract (every error listed). Under IMPL's `review.lock`: `review/` (without `tree/`) is
   copied once to `~/.ccbridge/tasks/IMPL/reviews/REV/` (the copy every verify uses; a later apply reads that copy);
   each finding not yet in task.json `reviews.REV.findings` runs its demo copy with a throw-away rsync copy of IMPL's workdir as `$1` (`on_copy`: the
-  spec's excludes; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check` with
+  copy and the demo's `TMPDIR` lie in a folder of this run below `~/.ccbridge/demo/`, removed at every end, `demo_room`; every
+  tracked file is there, the worker's wiring and an untracked `target/` are not; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check` with
   `env=child_env()`, so ccbridge's own checkout is off `PYTHONPATH`, `DEMO_TIMEOUT` 600 s, its process group killed):
   `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
   <title>`, rationale from `F<n>.md`, verify `<demo copy> <rsync copy of "${BEACON_CANDIDATE:-$PWD}"> | grep -q '^FIXED'` then
   `-m pytest` of its named tests in the candidate, by its `.venv/bin/python`, else `venv/bin/python`, if that one can
   run pytest, else `python3` (chosen when the check runs); `add_problem`'s pre-run must see it fail now; logged in
-  decisions.md); otherwise listed as not reproduced, no problem; a skipped one is recorded with its why. Each handled
+  decisions.md); a `FIXED` line, no `DEFECT` line and an exit of its own below 126 -> listed as not reproduced, no problem;
+  anything else (no copy, time-out, crash, neither word, both) -> `undecided (reason)`: the next apply runs that demo again, or
+  `--skip` settles it, no merge by rule, the watch wakes the orchestrator; a skipped one is recorded with its why. Each handled
   finding is recorded at once (a crash leaves the applied ones applied; an `add_problem` failure is reported and
   retried by the next apply; a problem already in the ledger under the finding's title, e.g. partly added when the
   helper died, is adopted, its missing verify set by `set_verify`, and only then recorded), so a second apply adds nothing. New findings -> `## Round N` (N = the highest round in

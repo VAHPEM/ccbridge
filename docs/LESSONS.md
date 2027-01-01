@@ -2129,6 +2129,8 @@ Gone since 26 Dec 2026: the board on a phone, and with it every way to the board
   hand on the same tree both printed `DEFECT`.
 - **Now:** `orch_review.run_demo` runs a demo in `runner.child_env()`; test
   `test_review_demo_env_without_ccbridges_checkout`.
+- **Again (1 Jan 2027):** a full `/tmp` (the copy failed) and a copy without the tracked `.claude/` files lost findings the same
+  way. **Now:** only a `FIXED` line says "no defect", everything else is `undecided`; the copy lies on the disk (`demo_room`).
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
 
 ## A clean-up that must outlive its job cannot run in the job's unit (26 Dec 2026)

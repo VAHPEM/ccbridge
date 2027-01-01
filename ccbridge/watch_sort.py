@@ -89,7 +89,7 @@ class Look:
         if not str(item.get("attention") or "").startswith("auto: applied review "):
             return False
         rec = (self.all_t[item["id"]].data.get("reviews") or {}).get(sig[len("auto:review:"):]) or {}
-        return not any(str(res).startswith("not reproduced") for res in (rec.get("findings") or {}).values())
+        return not any(str(res).startswith(("not reproduced", "undecided")) for res in (rec.get("findings") or {}).values())
 
     def _still(self, item, sig):
         at = self.first(item, sig)
@@ -107,6 +107,9 @@ class Look:
         t = self.all_t[item["id"]]
         if t.status() not in ("review", "needs_orchestrator") or orch_auto.held_back(t) or not self._still(item, sig):
             return False
+        if any(str(res).startswith("undecided") for rec in (t.data.get("reviews") or {}).values()
+               for res in (rec.get("findings") or {}).values()):
+            return False                    # the orchestrator's to settle
         ts = list(self.all_t.values())
         if item.get("waits_for_finish") and (
                 t.id in self.merging or any(r.status() not in tasks.FINAL for r in review_need.reviews_of(t.id, ts))):

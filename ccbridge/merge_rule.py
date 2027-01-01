@@ -228,8 +228,8 @@ def _reviews(t, d, reviews, last):
 
 
 def _findings(t, d, reviews, state):
-    for severity, _became, text in unsettled(t, d, reviews, state):
-        if severity != "low":
+    for severity, became, text in unsettled(t, d, reviews, state):
+        if severity != "low" or became.startswith("undecided"):
             yield text
 
 

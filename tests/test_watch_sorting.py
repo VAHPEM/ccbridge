@@ -59,6 +59,8 @@ CASES = [
     ("the automatic round applied a review", item(attention="auto: applied review r1 to t1: x"), "auto:review:r1", look(applied(F1="P2", F2="skipped: known")), INFORM),
     ("the automatic round applied a review", item(attention="auto: applied review r1 to t1: no findings"), "auto:review:r1", look(task("review")), INFORM),
     ("an applied review with a finding that was not reproduced", item(attention="auto: applied review r1 to t1: x"), "auto:review:r1",
+     look(applied(F1="P2", F2="undecided (exit 2, no output)")), ACT),
+    ("an applied review with a finding that was not reproduced", item(attention="auto: applied review r1 to t1: x"), "auto:review:r1",
      look(applied(F1="P2", F2="not reproduced (FIXED)")), ACT),
     (OTHER, item(attention="auto: review apply t1 --review r1 did not finish: x"), "auto:review:r1", look(), ACT),
     ("the automatic round continued a task", item(attention="auto: continued t1 (trigger verify)"), "auto:continue:j1", look(), INFORM),
@@ -167,6 +169,13 @@ class TestTasks(Settled):
         rev.update(status="done")
         self.assertEqual(self.sorted(t), ACT)
         self.assertEqual(self.sorted(t, merging={t.id}), INFORM)
+
+    def test_an_undecided_finding_wakes_its_orchestrator(self):
+        big = self.ready("a")
+        self.write_cfg()
+        self.assertEqual(self.sorted(big), INFORM)
+        big.update(reviews={"r0": {"findings": {"F1": "undecided (exit 2, no output)"}}})
+        self.assertEqual(self.sorted(big), ACT)
 
     def test_it_does_not_stay_quiet_for_ever(self):
         t = self.ready("a")

@@ -331,7 +331,8 @@ class TestReviewRound2(ReviewBase):
         self.assertFalse(Path(impl.data["workdir"], "review_scratch.txt").exists())
 
     def test_rl_apply_defect_prefix(self):
-        """A demo line starting with DEFECT (word boundary) and exit 0 is reproduced; NODEFECT, DEFECTIVE, exit 1 not."""
+        """A demo line starting with DEFECT (word boundary) and exit 0 is reproduced; NODEFECT, DEFECTIVE, exit 1 not:
+        they show nothing either way."""
         demos = {"F1": "#!/bin/sh\necho 'DEFECT: rc=0 task=created'\nexit 0\n",
                  "F2": "#!/bin/sh\necho NODEFECT\nexit 0\n",
                  "F3": "#!/bin/sh\necho DEFECTIVE\nexit 0\n",
@@ -342,17 +343,17 @@ class TestReviewRound2(ReviewBase):
         self.assertIn("F1: DEFECT -> P2", p.stdout)
         self.assertIn("DEFECT: rc=0 task=created", p.stdout)
         for fid in ("F2", "F3", "F4"):
-            self.assertIn(f"{fid}: not reproduced", p.stdout)
+            self.assertIn(f"{fid}: undecided", p.stdout)
 
     def test_rl_apply_defect_prefix_long_output(self):
-        """A DEFECT line followed by 20 more lines still counts; a not-reproduced summary is bounded, one line."""
+        """A DEFECT line followed by 20 more lines still counts; an undecided summary is bounded, one line."""
         demos = {"F1": "#!/bin/sh\necho 'DEFECT: early'\ni=0; while [ $i -lt 20 ]; do echo \"line $i\"; i=$((i+1)); done\nexit 0\n",
                  "F2": "#!/bin/sh\npython3 -c 'print(\"y\" * 5000)'\nexit 1\n"}
         impl, rev = self.reviewed([finding("F1"), finding("F2")], demos=demos)
         p = self.apply(impl, rev)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("F1: DEFECT -> P2", p.stdout)
-        self.assertIn("F2: not reproduced", p.stdout)
+        self.assertIn("F2: undecided", p.stdout)
         self.assertNotIn("y" * 200, p.stdout)
 
 

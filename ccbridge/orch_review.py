@@ -12,13 +12,12 @@ import shlex
 import shutil
 
 from . import box, config, jobhand, jobs, ledgerio, localmodel, model_table, orch_owner, review_check, review_need, review_snap, review_steps, tasks, testenv_broker
+from .demo_room import RSYNC, UNDECIDED, on_copy, run_demo
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
 from .orch_tasks import continue_task, create_task
 
-DEMO_TIMEOUT = 600          # seconds one demo may run in `review apply` (its process group is killed after)
-RSYNC = "rsync -a --exclude .claude --exclude .mcp.json --exclude .git"
 CHECKER = os.path.abspath(review_check.__file__)
 CANDIDATE = '"${BEACON_CANDIDATE:-$PWD}"'
 
@@ -217,13 +216,6 @@ def _short(text, n=600):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def on_copy(demo, tree):
-    """sh: run `demo` with a throw-away rsync copy of `tree` (a shell word) as $1, never the tree itself (a demo
-    may write into $1); exits with the demo's code (2: the copy could not be made)."""
-    return (f'c=$(mktemp -d "${{TMPDIR:-/tmp}}/ccbreview.XXXXXX") || exit 2; {RSYNC} {tree}/ "$c"/ || '
-            f'{{ rm -rf "$c"; exit 2; }}; {shlex.quote(demo)} "$c"; r=$?; rm -rf "$c"; exit $r')
-
-
 # sh, run inside the candidate when the check runs: $py = its .venv / venv python that can run pytest, else python3
 REPO_PYTHON = ("py=python3; for v in .venv venv; do "
                "if $v/bin/python -m pytest --version >/dev/null 2>&1; then py=$v/bin/python; break; fi; done")
@@ -236,33 +228,6 @@ def verify_cmd(demo, tests, testenv=False):
         run, end = ("ccbridge test -- python", "") if testenv else (f"{{ {REPO_PYTHON}; $py", "; }")
         cmd += f" && cd {CANDIDATE} && {run} -m pytest -q -p no:cacheprovider " + " ".join(map(shlex.quote, tests)) + end
     return cmd
-
-
-HIT = "ccb-first-defect:"
-
-
-def _clean(text, n=120):
-    s = "".join(c if c.isprintable() else " " for c in text)
-    s = " ".join(s.split())
-    return s if len(s) <= n else s[:n - 3] + "..."
-
-
-def run_demo(demo, tree):
-    """-> (reproduced?, one line of what it said, <= 120 chars). The WHOLE output is scanned for a line starting
-    with DEFECT (grep, like verify_cmd's FIXED check), not just run_check's last lines."""
-    cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {on_copy(demo, shlex.quote(tree))} ) > "$o" 2>&1; r=$?; '
-           f'tail -n 10 "$o"; printf \'%s%s\\n\' {HIT} "$(grep -a -m1 -E \'^DEFECT([^A-Za-z0-9_]|$)\' "$o")"; '
-           f'rm -f "$o"; exit $r')
-    from .runner import child_env
-    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT, env=child_env(), tree=tree)
-    if r["timed_out"]:
-        return False, f"timed out after {DEMO_TIMEOUT} s"
-    lines = r["tail"].splitlines()
-    hit = lines[-1][len(HIT):] if lines and lines[-1].startswith(HIT) else ""
-    said = [x.strip() for x in lines[:-1] if x.strip()]
-    if r["exit"] == 0 and hit:
-        return True, _clean(hit)
-    return False, f"exit {r['exit']}" + (f", last line {_clean(said[-1])!r}" if said else ", no output")
 
 
 def _check_pair(impl, rev, skips):
@@ -307,20 +272,25 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
     out = [f"review folder copied to {dest}" if _copy(src, dest) else f"review folder already in {dest}"]
     out += review_steps.read(impl, rev, found)
     done = dict(((impl.data.get("reviews") or {}).get(rev.id) or {}).get("findings") or {})
-    tree, new, added, failed = impl.data["workdir"], [], [], []
+    tree, new, added, failed, open_ = impl.data["workdir"], [], [], [], []
     if not found:
         out.append(f"{rev.id}: no findings: no round")
     for f in found:
         fid, head = f["id"], f"{f['id']} ({f['severity']}): {f['title']}"
-        if fid in done:
+        old = done.get(fid)
+        if old is not None and not str(old).startswith(UNDECIDED):
             out.append(f"{fid}: already applied ({done[fid]}); nothing added")
             continue
         demo = os.path.join(dest, f["demo"])
         if fid in skips:
             res, line = f"skipped: {skips[fid].strip()}", f"{fid}: skipped ({skips[fid].strip()})"
         else:
-            yes, said = run_demo(demo, tree)
-            if not yes:
+            verdict, said = run_demo(demo, tree)
+            if verdict == UNDECIDED:
+                res, line = f"{UNDECIDED} ({said})", (f"{fid}: undecided ({said}) on {tree}: not settled, yours to do: `ccbridge review apply "
+                                                      f"{impl.id} --review {rev.id}` runs it again, or add `--skip {fid} --why '...'`")
+                open_.append(fid)
+            elif verdict == "fixed":
                 res, line = f"not reproduced ({said})", f"{fid}: not reproduced on {tree} ({said}); no problem"
             else:
                 why = f"review {rev.id} finding {fid}: its demo printed {said!r} on {tree}"
@@ -336,7 +306,8 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                 if live:
                     added.append(pid)
         _record(impl, rev, f, res)
-        new.append((f, res))
+        if old is None or fid not in open_:         # still undecided: no round of its own
+            new.append((f, res))
         out.append(line)
     if new:
         with tasks.together([impl]):
@@ -345,11 +316,11 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
             _record(impl, rev, None, None, round_no=n)
             impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new), f"independent review {rev.id}")
         out.append(f"## Round {n} appended to {impl.where('spec.md')}")
-    elif found and not failed:
+    elif found and not (failed or open_):
         out.append(f"{rev.id}: every finding was already applied; no new round")
-    if not (added or failed):
+    if not (added or failed or open_):
         out += review_steps.settle(cfg, impl, rev)
-    return _after(cfg, impl, rev, out, added, failed, n if new else None, window)
+    return _after(cfg, impl, rev, out, added, failed, open_, n if new else None, window)
 
 
 def _find(cfg, impl, head):
@@ -404,11 +375,12 @@ def _round_text(n, rev, dest, tree, new):
         lines.append(f"- {f['id']} ({f['severity']}) {f['title']} at {f['where']}: " + (
             f"problem {res}. Read `{dest}/{f['id']}.md`; its demo `{dest}/{f['demo']} <tree>` prints DEFECT now "
             f"and must print FIXED" + (f"; tests {' '.join(f['tests'])} must pass" if f["tests"] else "") + "."
-            if res.startswith("P") else f"{res}; no problem."))
+            if res.startswith("P") else f"{res}; not decided yet, the orchestrator's to settle." if res.startswith(UNDECIDED)
+            else f"{res}; no problem."))
     return "\n".join(lines) + "\n"
 
 
-def _after(cfg, impl, rev, out, added, failed, n, window):
+def _after(cfg, impl, rev, out, added, failed, open_, n, window):
     """Continue the implementer when problems were added, finish the review (--no-commit); a failure of either is
     reported with its next step, never undoes what was added."""
     nxt = []
@@ -430,7 +402,10 @@ def _after(cfg, impl, rev, out, added, failed, n, window):
             nxt.append(f"`ccbridge task finish {rev.id} --no-commit` ({' '.join(str(e).split())[:300]})")
     if failed:
         nxt.append(f"retry {', '.join(failed)}: `ccbridge review apply {impl.id} --review {rev.id}` (applied ones are kept)")
+    todo = [f"next: {', '.join(open_)} undecided, yours: `ccbridge review apply {impl.id} --review {rev.id}` again, or with "
+            "`--skip F<n> --why '...'`"] if open_ else []
     if nxt:
-        raise OperationFailed("\n".join(out + ["next: " + x for x in nxt]))
-    return out + [f"next: wait for {impl.id} (`ccbridge tick --wait`), then verify its new problems" if added
-                  else f"next: check {impl.id} and `ccbridge task finish {impl.id}` when it is done"]
+        raise OperationFailed("\n".join(out + ["next: " + x for x in nxt] + todo))
+    if added:
+        return out + [f"next: wait for {impl.id} (`ccbridge tick --wait`), then verify its new problems"] + todo
+    return out + (todo or [f"next: check {impl.id} and `ccbridge task finish {impl.id}` when it is done"])

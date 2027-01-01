@@ -147,7 +147,8 @@ class Box:
     stay empty), `files` ({path inside: text}), `at` ([(outside, inside)] read-only binds to another place), `links` ({path: target})."""
 
     def __init__(self, cfg, read=(), write=(), trees=(), hide=(), at=(), sockets=(), tool_paths=None, strict=False,
-                 pids=False):
+                 pids=False, room=""):
+        self.room = room      # a demonstration's folder on the disk, $CCB_ROOM (`demo_room`)
         self.tools = list(tools(cfg) if tool_paths is None else tool_paths)
         self.read, self.write, self.trees, self.hide = list(read), list(write), list(trees), list(hide)
         self.files, self.at, self.symlinks = {}, list(at), {}
@@ -180,7 +181,8 @@ class Box:
             if os.path.isdir(c):
                 out += ["--overlay-src", c, "--tmp-overlay", c] if _can("--tmp-overlay") else ["--ro-bind", c, c]
         bind("--ro-bind", *self.read)
-        bind("--bind", *self.write)
+        bind("--bind", *self.write, self.room)
+        out += ["--setenv", "CCB_ROOM", self.room] if self.room else []
         for t in self.trees:
             common, gitfile = git_parts(t)
             bind("--ro-bind", common, gitfile)
@@ -391,7 +393,7 @@ def run_tree(run):
                  and os.path.realpath(j.meta["beacon_run"]) == want), "")
 
 
-def worker(job, meta, cfg, login=None, lab=None):
+def worker(job, meta, cfg, login=None, lab=None, room=""):
     """A worker with beacon's watch, its tools and every verify they start. `login`: `box_login.Login`; `lab`: `labside.Lab`, `realscreen.Side` or None."""
     from . import box_login, desk
     H, cwd, run = config.home(), tree_ok(meta["cwd"]), meta.get("beacon_run")
@@ -403,7 +405,7 @@ def worker(job, meta, cfg, login=None, lab=None):
         (H / "public").mkdir(exist_ok=True, mode=0o700)
         read.append(str(H / "public"))    # what its read commands print (`store_public`); store off: one from before is stale
     b = Box(cfg, read=read + links(cwd, cfg) + [tree_ok(d) for d in meta.get("add_dirs") or []], write=[str(job.dir), str(now), run, cwd],
-            trees=[cwd] + trees, hide=[os.path.join(run, "mast")] if run else [])
+            trees=[cwd] + trees, hide=[os.path.join(run, "mast")] if run else [], room=room)
     if meta.get("settings_file"):
         b.read.append(meta["settings_file"])
     if not (meta.get("mast") or meta.get("allow_labhand") or meta.get("untrusted")):
@@ -414,16 +416,16 @@ def worker(job, meta, cfg, login=None, lab=None):
     return b
 
 
-def checked(cfg, tree, cwd=None):
+def checked(cfg, tree, cwd=None, room=""):
     """A verify command or a review's demo: it writes the tree it checks. `cwd`: where it starts, when that is not the tree."""
     read, trees = task_paths(task_at(tree_ok(tree)))
     return Box(cfg, read=read + links(tree, cfg) + ([cwd] if cwd and os.path.realpath(cwd) != os.path.realpath(tree) else []),
-               write=[tree], trees=[tree] + trees)
+               write=[tree], trees=[tree] + trees, room=room)
 
 
-def helper(cfg, tree, run):
+def helper(cfg, tree, run, room=""):
     """beacon's helper process for an orchestrator's `propose`: it runs the verify and writes the ledger."""
-    b = checked(cfg, tree)
+    b = checked(cfg, tree, room=room)
     b.write.append(run)
     b.hide.append(os.path.join(run, "mast"))
     return b

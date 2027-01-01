@@ -285,8 +285,8 @@ def left_severe(t, rid):
     done = rec.get("findings") if isinstance(rec, dict) else None
     done = done if isinstance(done, dict) else {}
     sev = {f["id"]: f.get("severity") for f in found}
-    # a finding with no result yet may still become a problem; a skipped / not reproduced one never did
-    left = [fid for fid in {**sev, **done} if re.match(r"P\d", str(done.get(fid, "P0")))]
+    # no result yet, or undecided: it may still become a problem; a skipped / not reproduced one never did
+    left = [fid for fid in {**sev, **done} if re.match(r"P\d|undecided", str(done.get(fid, "P0")))]
     worst = {sev.get(fid) if sev.get(fid) in ("high", "medium", "low") else "unknown" for fid in left}
     for s in ("high", "medium"):
         if s in worst:

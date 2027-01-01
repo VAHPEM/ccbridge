@@ -180,8 +180,8 @@ def to_read(cfg, t, state, work, rec):
         out += _unjudged(t, state, last)
         for rid, r in sorted((t.data.get("reviews") or {}).items()):
             out += [f"finding {fid} of review {rid} was {line(res, 160)}: {t.p('reviews') / rid / (fid + '.md')}"
-                    for fid, res in sorted((r.get("findings") or {}).items()) if str(res).startswith("not reproduced")]
-        out += [text for _sev, res, text in merge_rule.unsettled(t, t.data, reviews, state) if not res.startswith("not reproduced")]
+                    for fid, res in sorted((r.get("findings") or {}).items()) if str(res).startswith(("not reproduced", "undecided"))]
+        out += [text for _sev, res, text in merge_rule.unsettled(t, t.data, reviews, state) if not res.startswith(("not reproduced", "undecided"))]
         if hit := merge_rule.risky(cfg, t.data["repo"], sorted(work.changes)):
             out.append(f"on a risk path: {', '.join(map(line, hit))}")
         if last is None:

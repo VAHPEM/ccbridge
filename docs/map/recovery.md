@@ -29,6 +29,7 @@ Stop, pause, restart recovery, processes and the machine.
 - `env_start` / `env_end` in its `stat` tell it from a process that has no environment, and `whole` (the rule that kills) gives None when that is not certain.
 - Hidden (EACCES / EPERM), gone, another user's: no environment;
 - any other failure: "could not look" (`unread`).
+- One that exits has no command line for as long as its memory takes to free (`ending`): `jobs.pid_alive` counts it as alive until it is a zombie or gone;
 - A process that is only just starting: next paragraph of "REQ background runs" (`named`, `between`, `over`, `plain`)
 
 ## `ccbridge/tmpspace.py`
@@ -77,12 +78,12 @@ Stop, pause, restart recovery, processes and the machine.
 - `stop_all(by, dry_run)`: lock under `resources.lock()`, then in threads: live jobs (`jobs.stop`), Claude Code / Eureka panes (`termsess.stop`: kept in `intended.json`, sessions kept, mid-turn /
   armed noted), the running merge batch (only the suite `mergeq_patch.run_suite` records in `<queue>/suite.json` is killed, pid + start time checked; every re-run of a red batch goes through `halting`
   too);
-- errors recorded.
+- each item is on the list before it is stopped (`stopall_items.Ahead`), off it again when it had ended by itself; errors recorded.
 - `restart_all(by, dry_run)`: lock cleared first;
 - one start at a time `restart_all_spacing_s` (10 s) apart, `bootinfo.memory_ok` before each (waits `restart_all_mem_wait_s`, then skips the rest);
 - with more people each start also waits for its turn (`startturn`), without that limit, until a new Stop all or pause;
 - order panes (resume + the boot restore's first message), jobs (`task continue --note`, trigger `Restart all` in `decisions.md`; a bare claude job resumes its session), merge runners with work
-  (preview: queue, repo, `queued`), then recorded panes not running (`termrestore.start_pane`) and lost jobs (`recover_jobs`);
+  (preview: queue, repo, `queued`), background work, then recorded panes not running (`termrestore.start_pane`) and lost jobs (`recover_jobs`);
 - what failed stays listed;
 - an item a Stop all during the restart stopped again stays listed (`seq` / `marks`).
 - `ccbridge stop-all --yes [--dry-run]`, `restart-all [--dry-run] [--adopt PLAN ...]` (refused inside a worker; `--adopt`: after the restart, `orch_handoff.handoff` for each plan `orphans()` lists,
@@ -101,11 +102,14 @@ Stop, pause, restart recovery, processes and the machine.
 - the items of these lists: what makes two records one thing (`_ident`), joined, counted;
 - `mine(kind, x)`: whose an item is (config `store` on: a person stops and starts only the work of their own tasks and this home's)
 
-## `ccbridge/pause.py` / `ccbridge/pause_back.py` / `ccbridge/pause_step.py` / `ccbridge/pause_ollama.py` / `ccbridge/cli_pause.py`
+## `ccbridge/pause.py` / `ccbridge/pause_back.py` / `ccbridge/pause_list.py` / `ccbridge/pause_step.py` / `ccbridge/pause_ollama.py` / `ccbridge/cli_pause.py`
 
 - `ccbridge pause` and the hold while an app of `pause_apps` is open (section "Pause"): `pause` the state (`pause.json`), `line()` every start path asks, `pause` / `resume` / `status` (the board calls
   these three);
-- `pause_back` starts the list again (`bring_back`, Restart all's `begin`);
+- a record that cannot be read counts as paused; only `pause off` moves it aside (`pause._reset`);
+- `pause_back` starts the list again (`bring_back`, Restart all's `begin`); `first(task)`: what a pause stopped goes before the queue, but
+  a listed job that still runs (its stop was cut off) holds up nobody;
+- `pause_list` what `pause on` lists: `find`, `entry`, `ended`;
 - `pause_step` the detached step after a hold (and the merge batch / REQ runs during one);
 - `pause_ollama` unloads the local Ollama's models;
 - `cli_pause` the command and `doctor`'s row

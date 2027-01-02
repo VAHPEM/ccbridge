@@ -35,7 +35,9 @@ the job readers (`status`, `wait`, `digest`, `result`, `tail`, `view`, `stop`, `
   kills a job started from it while `refuse_inside_worker` still refuses the runner, tests `tests/test_job_survives_pane.py`), `resolve()`, liveness (`pid_alive(pid, expect=job id, fresh=)`),
   `ps_snapshot()` (one lazy `ps -A -ww -o pid,stat,lstart,command` (LC_ALL=C) per command / tick round serves `pid_alive` / `proc_start` / `_runner_in_ps`, only for pids `os.kill(pid, 0)` finds; a pid
   it lacks or whose row does not match `expect` gets its own `ps` (`_row`); only a row whose arguments ps could read is memoised (`fresh`: a readable mismatch = pid reused), a `(name)` row
-  (`_unreadable`: right after its exec) is asked again up to `UNREADABLE_TRIES`, then "cannot say" (alive by `os.kill`), never stored; with `expect`, another user's process (EPERM) is no job's;
+  (`_unreadable`: right after its exec;
+  `[name]` while it exits, `procenv.ending`: else a look with `expect` calls it gone and the next one without alive)
+  is asked again up to `UNREADABLE_TRIES`, then "cannot say" (alive by `os.kill`), never stored; with `expect`, another user's process (EPERM) is no job's;
   `_runner_in_ps` falls back to a fresh `ps -A`; `stop` / `_wait_gone` never use it (`fresh=True`)), `Job.status(m=)` (a runner found gone: the meta is read once more, so a job whose runner recorded
   its end and exited after `m` was read is never `lost`, tests `tests/test_status_lost_race.py`; `starting` while younger than 20 s, or while it has no runner and its starter lives: `starter_alive` =
   `starter_pid` + `starter_start` (`proc_start` = lstart, blanks normalised)), `holds_now` (a job's `holds` while it is live: runner alive, or starting while its starter lives (`starter_alive`,
@@ -312,7 +314,8 @@ status line and digest / live viewer
 - behind `jobs`: `resolve`, `shown` (the jobs on this person's lists: every command that lists or picks jobs uses it),
   `spawn_runner` (`jobs.spawn_runner`), `state(jid)` (`webruns.job_state`, from the row when config `store` is on), `changed(since)` for the news;
 - `give_up` (store on: a start that broke while the server was away; the file `start.failed`, which ends `starter_alive`), `chain` (the jobs a resumed one goes on from);
-- `jobstop.stop` (`jobs.stop`): the request in the job's record first, then the signals
+- `jobstop.stop` (`jobs.stop`): the request in the job's record first, then the signals; each process is compared with its recorded start first (the runner's in
+  `runner.lock`, the child's in the meta's `child_start`, which the runner writes before `child.pid`)
 
 ## `ccbridge/jobbrake.py`
 

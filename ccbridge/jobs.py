@@ -102,6 +102,8 @@ def _ps_rows(args):
     try:
         r, fix = proctree.steady(lambda: subprocess.run(["/bin/ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="],
             capture_output=True, text=True, errors="replace", timeout=5, env=dict(proctree.PS_ENV)))
+        if r.returncode not in (0, 1) or r.returncode and r.stderr.strip() or args[0] == "-A" and not r.stdout.strip():
+            return None                      # it could not look (no /proc, no memory); 1 without a word: no such process
     except (OSError, subprocess.SubprocessError):
         return None
     rows = {}
@@ -126,15 +128,16 @@ def snapshot_row(pid):      # `watch_round.host_info`
     return (_SNAP["fresh"].get(pid, _SNAP["taken"]), (row[1], row[2].rstrip())) if row else (0.0, None)
 
 
-def _unreadable(row):
-    """`ps` shows `(name)` when it cannot read a process's arguments (right after its exec, while it exits):
-    such a row cannot say whose process it is."""
-    return row[2].strip().startswith("(") and row[2].strip().endswith(")")
+def _unreadable(pid, row):
+    """`ps` shows `(name)` when it cannot read a process's arguments (right after its exec), `[name]` while it exits:
+    such a row cannot say whose process it is. One that has ended by now (a zombie, gone) is no such row."""
+    text = row[2].strip()
+    return text.startswith("(") and text.endswith(")") or text.startswith("[") and procenv.ending(pid)
 
 
 def _row(pid, expect=None, fresh=False):
     """(stat, lstart, command) of `pid`: from the snapshot when it has a matching row (not with `fresh`), else from
-    its own `ps`; None when there is no such process, False when ps cannot say (ps failed, or with `expect` the
+    its own `ps`; None when there is no such process, False when ps cannot say (ps failed, no row for one that lives, or with `expect` the
     arguments stayed unreadable over a few tries: never memoised, the next check asks again). Only a row whose
     arguments were read is stored back into the snapshot (a mismatching one = pid reused, definitive)."""
     table = None if fresh else _table()
@@ -147,12 +150,12 @@ def _row(pid, expect=None, fresh=False):
         if rows is None:
             return False
         row = rows.get(pid)
-        if row is None or expect is None or not _unreadable(row):
-            break
+        if not proctree._exists(pid) if row is None else expect is None or not _unreadable(pid, row):
+            break                        # no row, yet `probe` finds it: ps could not look and did not say so
         if attempt + 1 == UNREADABLE_TRIES:
             return False
         time.sleep(0.05)
-    if table is not None and row is not None and not _unreadable(row):
+    if table is not None and row is not None and not _unreadable(pid, row):
         table[pid] = row
         _SNAP["fresh"][pid] = at
     return row

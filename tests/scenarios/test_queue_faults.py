@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import world  # noqa: E402
-from marks import checks, differs  # noqa: E402
+from marks import checks  # noqa: E402
 
 
 @checks("QUEUE-5")
@@ -53,7 +53,7 @@ def test_a_task_that_cannot_start_leaves_the_queue_and_holds_up_nobody():
         assert "gone" in w.cc("task", "show", b).out
 
 
-@differs("QUEUE-13", "queue", "exit code 0, not 2")
+@checks("QUEUE-13")
 def test_a_task_with_only_blocked_problems_gets_no_job():
     with world.World(config={"max_parallel": 1}, env={"FAKE_BEACON_SCENARIO": "blocked"}) as w:
         a, _ = w.new("Alpha")
@@ -61,7 +61,9 @@ def test_a_task_with_only_blocked_problems_gets_no_job():
         w.let_go(a)
         w.ended(a)
         r = w.cc("task", "continue", a, code=2)
-        assert "P1" in r.err and "ccbridge reopen" in r.err, r
+        assert f"ccbridge reopen {a} P1" in r.err, r
+        for _ in range(3):
+            w.tick()
         assert len(w.jobs_of(a)) == 1 and not w.tasks()[a].get("queued")
 
 

@@ -1195,8 +1195,8 @@ art for the app hold: BOINC's `<exclusive_app>`). Unlike Stop all it never touch
 - **An entry that could not start** shows its reason in `pause status` and `off`: "<name>: not started yet: <why>; tried
   again about HH:MM", never "starts again" (`pause.status()`: the entry has `why` and `next`; `next` null: not by itself).
 - **An app is open** (config `pause_apps`: `[{"name": "...", "path": "/Applications/X.app/"}]`, default empty;
-  `pause_app_quiet_min`, default 10): a process's executable path starts with `path`. The look is `/bin/ps -axo
-  pid=,comm=`, at most one per 10 s per process; arguments are NEVER read (a game's hold login tokens). A failed `ps`
+  `pause_app_quiet_min`, default 10): a process's executable path starts with `path` (links followed; a short name alone is ignored). The look is `/bin/ps -axo
+  pid=,comm=` and `/proc/<pid>/exe`, at most one per 10 s per process; arguments are NEVER read (a game's hold login tokens). A failed `ps`
   keeps what the last look said. The hold ends when the app was last seen open `pause_app_quiet_min` ago (`seen_ts`, in
   the state file). Worker jobs already running go on; the running merge batch goes back to the front, running REQ runs
   are paused by their own pause and only those resume. A clock set back: "last seen" becomes now, the quiet time runs on.

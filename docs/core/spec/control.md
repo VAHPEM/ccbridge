@@ -138,8 +138,7 @@ what it does with a "no":
   Seen by: kill the command right after the signal: the job's end is recorded as stopped by a person, and no rule or recovery continues it.
 - **CTRL-2** A stopped job's whole process tree SHALL be gone within 30 s: asked to end first, killed after 10 s.
   Seen by: a worker whose child ignores the request and has left the session: no process of the job is left after 30 s.
-- **CTRL-3** Before each signal the core SHALL compare the start time of the process with the recorded one and send none when it cannot
-  (differs from Python: it says that the job is lost already and ends with exit code 0).
+- **CTRL-3** Before each signal the core SHALL compare the start time of the process with the recorded one and send none when it cannot.
   Seen by: make the process list unreadable and stop a job: exit 1, "cannot tell", no process was signalled.
 
 ### Stop all
@@ -150,8 +149,7 @@ what it does with a "no":
   Seen by: give Stop all at every moment of a start, 200 times: at the end no job runs.
 - **CTRL-6** A safe stop SHALL let a busy thing go on until it rests, and no longer than config `stopall_grace_min` minutes.
   Seen by: one job in a long tool call, one between calls: the second ends at once, the first at the deadline.
-- **CTRL-7** Everything that was stopped SHALL be listed with what is needed to start it again, before it is stopped
-  (differs from Python: the list is written after the last stop, so a stop that is cut off loses what it had stopped).
+- **CTRL-7** Everything that was stopped SHALL be listed with what is needed to start it again, before it is stopped.
   Seen by: kill the service between two stops and restart all: every job and pane that ran is back once.
 - **CTRL-8** What cannot be stopped SHALL be named with its reason, and the command end with exit code 1.
   Seen by: a process that cannot be ended: it is named, all others are stopped.
@@ -176,8 +174,7 @@ what it does with a "no":
 
 ### Restart all
 
-- **CTRL-12** Restart all SHALL start one thing at a time, config `restart_all_spacing_s` seconds apart, in the order panes, jobs, merge queue, background work, lost things
-  (differs from Python: the merge queue starts after the background work).
+- **CTRL-12** Restart all SHALL start one thing at a time, config `restart_all_spacing_s` seconds apart, in the order panes, jobs, merge queue, background work, lost things.
   Seen by: list the start times after a stop with two of each: this order and at least this distance.
 - **CTRL-13** Before each start it SHALL wait for free memory at most config `restart_all_mem_wait_s` seconds and then list the rest as not started.
   Seen by: hold the memory: the rest is listed with the reason, and nothing more starts.
@@ -190,28 +187,24 @@ what it does with a "no":
   Seen by: pause, restart the machine: nothing starts, and the status still names who paused.
 - **CTRL-16** A pause SHALL never stop, start or write to a pane, the board or another person's work.
   Seen by: pause with two panes open: both take input, same process numbers.
-- **CTRL-17** After a pause each job it stopped SHALL go on in its own session, before what was queued meanwhile
-  (differs from Python: it starts them `restart_all_spacing_s` seconds apart, and a task from the queue takes the slot in between).
+- **CTRL-17** After a pause each job it stopped SHALL go on in its own session, before what was queued meanwhile.
   Seen by: pause with two running and two waiting tasks: after the end the two go on first, none begins anew.
 - **CTRL-47** The end of a pause SHALL be written in one change with `owed`, the list of what is still to start, which the service works off after
   any crash, each thing once.
   Seen by: kill the service right after `ccbridge pause off`: every listed job goes on once.
-- **CTRL-52** An unreadable pause record SHALL count as paused for every start, be overwritten by nothing, and one item name it (differs from Python: it
-  counts as free and the next pause writes over it).
+- **CTRL-52** An unreadable pause record SHALL count as paused for every start, be overwritten by nothing, and one item name it.
   Seen by: damage the record: no job starts, `ccbridge pause on` and an app's hold end with an error, the file is as before.
 - **CTRL-54** With an unreadable pause record `ccbridge pause off` and `ccbridge restart-all` SHALL refuse with the file's name, and only the person's
   `ccbridge pause off --reset` (new) move the file aside and begin with an empty list
-  (differs from Python: it takes the record for an empty one, ends with exit code 0, and has no `--reset`).
+  (differs from Python: its `pause off` moves the file aside at once and ends with exit code 0, and it has no `--reset`).
   Seen by: damage it, pause off: exit 1 and the name; with `--reset` starts pass again and the old file is kept.
-- **CTRL-18** While a program of config `pause_apps` is open no new work SHALL start, and running jobs go on
-  (differs from Python: on Linux it compares the path with the program's short name, so nothing is ever held).
+- **CTRL-18** While a program of config `pause_apps` is open no new work SHALL start, and running jobs go on.
   Seen by: open such a program with one job running and one waiting: the first ends normally, the second starts after the quiet time.
 - **CTRL-19** The look for such a program SHALL read the paths of programs only, never their arguments.
   Seen by: start it with a marked secret as argument: no record, log or list holds it, also at the finest log level.
 - **CTRL-20** `ccbridge pause wait` SHALL be allowed to a worker, change nothing, and return within 10 s after the hold has ended.
   Seen by: a job calls it during a pause: it returns 0 after the end; with `--max-min 1` it returns 3 after a minute.
-- **CTRL-21** When `ccbridge pause wait` cannot look and has seen no hold, it SHALL say so once and return 0 after 1 minute; having seen one it keeps waiting
-  (differs from Python: an unreadable pause record counts as free, so it returns 0 at once and says nothing).
+- **CTRL-21** When `ccbridge pause wait` cannot look and has seen no hold, it SHALL say so once and return 0 after 1 minute; having seen one it keeps waiting.
   This answers the waiting worker only; for a start CTRL-52 holds.
   Seen by: make the record unreadable before and during a wait: the two outcomes.
 

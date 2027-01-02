@@ -44,8 +44,8 @@ class OnlyJobs:
             return dict(NOTHING, jobs=[]), []
         return stopall_parts.find(cfg, "jobs")
 
-    def stop_everything(self, cfg, only=None, found=None, soft=False):
-        return stopall_parts.stop_everything(cfg, "jobs", found and {"jobs": found.get("jobs") or []}, soft)
+    def stop_everything(self, cfg, only=None, found=None, soft=False, before=None):
+        return stopall_parts.stop_everything(cfg, "jobs", found and {"jobs": found.get("jobs") or []}, soft, before)
 
     def plan(self, d, cfg):
         return [("jobs", dict(x)) for x in d["stopped"]["jobs"]], []

@@ -29,6 +29,7 @@ def test_bare_job_after_a_pause_is_told_of_the_pause(w, monkeypatch):
 def test_bare_job_after_a_pause_old_text_stays_after_restart_all(w, monkeypatch):
     got = _prompts(monkeypatch)
     j = bare(w)
+    sp.stop_job({"job": j.id})                                            # one that still runs is not started again
     assert sp.start_job({"job": j.id}, {}, "cli", 0)[0] == "started"
     assert got == [sp.BARE_PROMPT]
 

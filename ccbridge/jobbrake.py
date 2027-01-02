@@ -58,7 +58,7 @@ def running(some):
         row, (noted, start) = rows.get(pid), _noted(j)
         if not row or row[0].startswith("Z") or start and noted == str(pid) and start != row[1]:
             continue
-        if row[2].rstrip().endswith(f" _runner {j.dir}") or jobs._unreadable(row) and start and noted == str(pid):
+        if row[2].rstrip().endswith(f" _runner {j.dir}") or jobs._unreadable(pid, row) and start and noted == str(pid):
             out[j.id] = (pid, row[1])
     return out
 

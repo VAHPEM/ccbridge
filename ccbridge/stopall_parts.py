@@ -81,12 +81,14 @@ def live_jobs():
 
 def stop_job(x):
     """Like `ccbridge stop`: the job's tree, its state `stopped`; the worktree and the Claude session stay."""
-    from . import jobbrake, jobs, jobtokens, orch_base, pause
+    from . import jobbrake, jobs, jobstop, jobtokens, orch_base, pause
     j = jobs.Job(config.jobs_dir() / x["job"])
     try:
         if j.status() not in jobs.ACTIVE:
             return None
         jobs.stop(j)
+    except jobstop.Blind:                       # not the store: nobody can look, so no other way either
+        raise
     except orch_base.OperationFailed as e:      # the store's server is away, maybe since a moment
         return jobbrake.instead(j, x, e)
     jobtokens.mark_cut(j, pause.cut_by())       # a REQ's budget does not count the session it cut
@@ -104,6 +106,9 @@ def start_job(x, cfg, by, when):
     x, why = jobbrake.item(x)
     if why:
         return "skipped", why
+    j = jobs.Job(config.jobs_dir() / x["job"])
+    if (st := j.status()) in jobs.ACTIVE or st == "done" and not j.stop_asked:      # listed, and its stop never came to it
+        return "skipped", f"job {j.id} " + ("still runs" if st != "done" else "had ended by itself")
     if x.get("task"):
         t = tasks.resolve(x["task"])
         lj = t.last_job
@@ -114,7 +119,6 @@ def start_job(x, cfg, by, when):
         with orch_trigger.given(x.get("trigger") or TRIGGER, by=str(by), job=x["job"]):
             job, lines = orchestrator.continue_task(t, cfg, note=x.get("note") or NOTE, window=False)
         return "started", (f"job {job.id}" if job is not None else "; ".join(lines))
-    j = jobs.Job(config.jobs_dir() / x["job"])
     if j.meta.get("kind") != "claude" or not j.meta.get("session_id"):
         return "skipped", f"job {j.id} ({j.meta.get('kind')}) has no session to resume: start it again by hand"
     return _resume_bare(j, x.get("note") or BARE_PROMPT)
@@ -197,7 +201,14 @@ def own_pane_dir():
     return None
 
 
-def stop_pane(x, own=None):
+def _noted(x, own):
+    try:
+        return stop_pane(x, own, stop=False)
+    except Exception:  # noqa: BLE001 - its stop looks again and says what is wrong
+        return x
+
+
+def stop_pane(x, own=None, stop=True):
     """Like the page's Stop (`termsess.stop`, whole tree) but the pane stays in the intended record and its session
     id stays: Stop all is no deliberate removal. Notes first whether it was mid-turn and whether its watch was armed.
     The caller's own pane (`own`: its dir) is only noted (`own`: True): `stop_all` stops it last, its state written."""
@@ -211,7 +222,8 @@ def stop_pane(x, own=None):
         armed = True
     if own is not None and str(d) == own:
         return dict(x, mid=mid, armed=armed, own=True)
-    termsess.stop(x["key"], x["pane"])
+    if stop:
+        termsess.stop(x["key"], x["pane"])
     return dict(x, mid=mid, armed=armed)
 
 
@@ -377,9 +389,9 @@ def find(cfg, only=None):
     return found, errors
 
 
-def stop_everything(cfg, only=None, found=None, soft=False):
+def stop_everything(cfg, only=None, found=None, soft=False, before=None):
     """Stop what `find` lists (or `found`), every item in a thread of its own; `soft`: background work gets SIGTERM
-    only (`stopall_bg.stop`). -> ({kind: [items stopped]}, errors)."""
+    only (`stopall_bg.stop`). `before` ({kind: [items]}): told what will be stopped, before the first one is. -> ({kind: [items stopped]}, errors)."""
     from . import reqbg_stopall, stopall_bg
     found, errors = find(cfg, only) if found is None else (dict(found), [])
     got = {k: [] for k in found}
@@ -400,6 +412,8 @@ def stop_everything(cfg, only=None, found=None, soft=False):
             errors.append(f"{label(kind, x)}: {e}"[:300])
         except Exception as e:  # noqa: BLE001 - recorded, never aborts the others
             errors.append(f"{label(kind, x)}: {type(e).__name__}: {e}"[:300])
+    if before:
+        before(dict(found, panes=[_noted(x, own) for x in found.get("panes") or []]))
     ths = [threading.Thread(target=one, args=(k, x), daemon=True) for k in found for x in found[k]]
     for th in ths:
         th.start()
@@ -410,12 +424,11 @@ def stop_everything(cfg, only=None, found=None, soft=False):
 
 def plan(d, cfg):
     """-> ([(kind, entry)] in Restart all's order, errors): the panes, jobs Stop all stopped, the merge runners
-    with work, then recorded panes not running and the jobs a restart lost."""
+    with work, the background work, then recorded panes not running and the jobs a restart lost."""
     out, errors = [], []
     out += [("panes", dict(p)) for p in d["stopped"]["panes"]]
     out += [("jobs", dict(j)) for j in d["stopped"]["jobs"]]
-    out += [("bg", dict(x)) for x in d["stopped"].get("bg") or [] if isinstance(x, dict)]
-    for kind, fn in (("merge", lambda: merge_plan(d)), ("panes", lambda: [w for w in waiting(d) if w["boot"]]),
+    for kind, fn in (("merge", lambda: merge_plan(d)), ("bg", lambda: [dict(x) for x in d["stopped"].get("bg") or [] if isinstance(x, dict)]), ("panes", lambda: [w for w in waiting(d) if w["boot"]]),
                      ("jobs", lost_jobs)):
         try:
             out += [(kind, x) for x in fn()]

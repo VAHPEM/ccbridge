@@ -58,6 +58,16 @@ def between(pid):
         return False
 
 
+def ending(pid):
+    """Is `pid` on its way out: no command line any more, and no zombie yet? It takes as long as its memory takes to free."""
+    try:
+        with open(f"{proctree.PROC}/{pid}/stat", "rb") as fh:
+            f = fh.read().rpartition(b")")[2].split()
+        return f[0] not in (b"Z", b"X") and bool(int(f[6]) & EXITING)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def named(rows, at):
     """Linux: `rows` ({pid: a row of `ps`, its command at `at`}, or None) with the command lines that `ps` could not see. `Popen` returns, and
     a new process counts, before the kernel has recorded its command line: `ps` shows `[python3]` then, as for a kernel thread, and

@@ -18,7 +18,10 @@ and `graph` (also prints the command that shows the run in the app)
   with the task's `allow_labhand` whenever it wires (a missing key = False)
   / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job; then clears only the note it delivered, `_delivered` inside `Task.update`, so a note a concurrent
   `task continue --note` appended stays pending), `_worker_model` (`create_task`: `--model`, else `config.worker_model`, stored in task.json `model`; `continue_task` keeps it), `start_task`'s init
-  gets `defaults=config.beacon_default_sets(cfg)` (`--set` of the same key wins), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`), `ask_ve` (`task ask-ve`:
+  gets `defaults=config.beacon_default_sets(cfg)` (`--set` of the same key wins), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`),
+  `only_blocked` (every open problem is blocked: `OnlyBlocked`, no job and no place in the queue),
+  `_still_to_do` (the same for a task taken from the queue: it leaves the queue),
+  `ask_ve` (`task ask-ve`:
   `refuse_inside_worker`, then `Task.ask_ve` -> `askq_mark.ask`; its ValueError -> `OrchestratorError`), `set_holds` (`task hold`), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called
   under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns
   `(None, lines)`), the `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` from `active_job_in`

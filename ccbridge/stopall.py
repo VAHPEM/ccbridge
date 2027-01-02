@@ -31,7 +31,7 @@ import sys
 import time
 
 from . import brake_people, config, pause, store_door_switch, tasks
-from .stopall_items import KINDS, _add, _count, _empty, _ident, _iso, _key, _kinds, _seq
+from .stopall_items import KINDS, Ahead, _add, _count, _empty, _ident, _iso, _key, _kinds, _seq
 
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
 STATES = ("running", "stopping", "stopped", "restarting")
@@ -270,9 +270,11 @@ def safe_step(by=None):
     return state
 
 
-def _record(p, got, errors, final, busy=None):
+def _record(p, got, errors, final, busy=None, ahead=None):
     def fn(d):
         n = _seq(d)
+        if ahead:
+            ahead.take_back(d, got, errors)
         marks = d["marks"] = {k: v for k, v in (d.get("marks") or {}).items() if isinstance(v, dict)}
         for k in KINDS:
             d["stopped"][k] = _add(d["stopped"][k], [p.public(k, x, keep=True) for x in got[k]])
@@ -307,15 +309,16 @@ def _step(p, cfg, by, first=False):
     termed = {k for k, v in ((d.get("marks") or {}).get("bg") or {}).items() if v == n}
     ready = {k: [x for x in found[k] if (k, _key(x)) not in held] for k in KINDS}
     soft = [x for x in found["bg"] if _key(x) not in termed]       # SIGTERM once: time to save
-    got, errs = p.stop_everything(cfg, found=ready) if any(ready.values()) else (_empty(), [])
+    ahead = Ahead(p, _update)
+    got, errs = p.stop_everything(cfg, found=ready, before=ahead) if any(ready.values()) else (_empty(), [])
     got = _kinds(got)
     if soft:
-        g2, e2 = p.stop_everything(cfg, found=dict(_empty(), bg=soft), soft=True)
+        g2, e2 = p.stop_everything(cfg, found=dict(_empty(), bg=soft), soft=True, before=lambda f: ahead(f, marked=False))
         got["bg"] += _kinds(g2)["bg"]
         errs += e2
     errors, warns = _warn(errors + errs)
     rows = [{"kind": k, "what": p.label(k, x), "why": why} for k, x, why in busy]
-    _record(p, got, errors, False, rows)
+    _record(p, got, errors, False, rows, ahead)
     if first:
         _log(cfg, f"Stop all (safe) by {by}: {_count(got)} stopped at once; {len(rows)} still running (stopped at the "
              f"end of their turn, at the latest {_hhmm({'since_ts': safe.get('deadline_ts')})}); nothing starts "
@@ -326,8 +329,9 @@ def _step(p, cfg, by, first=False):
 def _stop_now(p, cfg, by, d, forced=False):
     """Today's Stop all (mode now; the end of a safe stop): everything at once, then the jobs a start raced in."""
     from . import reqbg_stopall, stopall_safe
-    got, errors = p.stop_everything(cfg)
-    more, errs2 = p.stop_everything(cfg, only="jobs")         # a job whose start raced the lock
+    ahead = Ahead(p, _update)                                 # listed before it is stopped: this process may die in between
+    got, errors = p.stop_everything(cfg, before=ahead)
+    more, errs2 = p.stop_everything(cfg, only="jobs", before=ahead)         # a job whose start raced the lock
     got, more = _kinds(got), _kinds(more)
     got["jobs"] += [j for j in more["jobs"] if _ident(j) not in [_ident(x) for x in got["jobs"]]]
     left = []
@@ -339,7 +343,7 @@ def _stop_now(p, cfg, by, d, forced=False):
         except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped
             errors.append(f"bg: could not kill what was left: {type(e).__name__}: {e}"[:300])
     errors, warns = _warn(errors + [e for e in errs2 if e not in errors])
-    _record(p, got, errors, not stopall_safe.away(errors))
+    _record(p, got, errors, not stopall_safe.away(errors), ahead=ahead)
     if stopall_safe.away(errors):
         return "waiting", got, errors, warns
     how = f" (safe stop: forced at its deadline{f', {len(left)} background killed' if left else ''})" if forced else ""

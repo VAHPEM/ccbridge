@@ -3,6 +3,7 @@
 `no_arguments` (the look), `running_batch`, `bg_runs` (what runs when it opens), `by_itself` (after it, no pane).
 Hermetic: scratch CCBRIDGE_HOME, a fake `ps` list and clock; the REQ runs are real short `sleep`s (test_req_bg)."""
 import json
+import os
 import subprocess
 import types
 
@@ -168,10 +169,19 @@ def test_failed_ps_real_call(monkeypatch):
                 raise exc
             return types.SimpleNamespace(returncode=rc, stdout=out)
         monkeypatch.setattr(pause, "subprocess", fake_subprocess(run=fake))
+        monkeypatch.setattr(pause.procenv, "link", lambda pid, name: None)     # another user's: what `ps` says
         return pause._ps()
     assert run(exc=OSError("no ps")) is None and run(exc=subprocess.TimeoutExpired("ps", 10)) is None
     assert run(rc=1, out=b"  1 /sbin/init\n") is None and run(out=b"") is None
     assert run(out=b"    1 /sbin/init\n  77 /A/Game Client\n") == ["/sbin/init", "/A/Game Client"]
+
+
+def test_path_that_leads_there_through_a_link(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to("real")
+    real = os.path.realpath(tmp_path / "real")
+    for exe, hit in ((f"{real}/game", True), (f"{real}-2/game", False)):
+        assert bool(pause._open([{"path": f"{tmp_path}/link/"}], [exe])) is hit
 
 
 def test_no_arguments_are_read_logged_or_stored(monkeypatch):
@@ -187,7 +197,7 @@ def test_no_arguments_are_read_logged_or_stored(monkeypatch):
         p.kill()
         p.wait()
     assert seen == [["/bin/ps", "-axo", "pid=,comm="]]
-    assert "sleep" in comms
+    assert os.path.realpath("/bin/sleep") in comms                         # the path, not the short name `ps` has
     assert not any("30.0417" in c for c in comms)
     src = open(pause.__file__, encoding="utf-8").read() + open(pause_step.__file__, encoding="utf-8").read()
     assert "args=" not in src and "command=" not in src and "ps_snapshot" not in src

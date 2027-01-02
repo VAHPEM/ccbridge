@@ -93,9 +93,9 @@ class Parts(test_stopall.FakeParts):
     def busy(self, cfg, found):
         return []
 
-    def stop_everything(self, cfg, only=None, found=None, soft=False):
+    def stop_everything(self, cfg, only=None, found=None, soft=False, before=None):
         found, errors = self.find(cfg) if found is None else (found, [])
-        got, more = stopall_parts.stop_everything(cfg, found={"jobs": found["jobs"]})
+        got, more = stopall_parts.stop_everything(cfg, found={"jobs": found["jobs"]}, before=before)
         return dict({"panes": [], "merge": [], "bg": []}, **got), errors + more
 
 

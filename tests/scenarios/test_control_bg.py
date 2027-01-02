@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merges  # noqa: E402
 import panes  # noqa: E402
 import world  # noqa: E402
-from marks import checks, differs  # noqa: E402
+from marks import checks  # noqa: E402
 
 NOW = {"boot_hold_min": 0, "boot_start_spacing_s": 0}
 WHY = ("--why", "the scenario asks for it")
@@ -74,7 +74,7 @@ def test_a_restart_starts_the_panes_then_the_jobs_then_the_background_runs():
         assert came == ["pane", "job", "run"], came
 
 
-@differs("CTRL-12", "control", "a background run went first")
+@checks("CTRL-12")
 def test_a_restart_starts_the_merge_queue_before_the_background_runs():
     with panes.panes_world(config=dict(NOW, restart_all_spacing_s=10, **merges.CONFIG)) as w:
         merges.suite(w)

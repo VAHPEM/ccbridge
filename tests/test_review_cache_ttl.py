@@ -34,6 +34,7 @@ class Case(unittest.TestCase):
         seen = {}
         with mock.patch.object(runner.subprocess, "Popen", lambda cmd, **kw: seen.update(kw) or mock.Mock(pid=1)), \
                 mock.patch.object(runner.jobkill, "Watch"), mock.patch.object(runner, "stop_requested", return_value=False), \
+                mock.patch.object(runner.jobs, "proc_start", return_value=None), \
                 mock.patch.object(runner.config, "load", return_value=dict(config.DEFAULTS, **(cfg or {}))), \
                 mock.patch.dict(os.environ, {VAR: env_ttl} if env_ttl else {}):
             runner.spawn_child(job, ["x"], "/", None, {})

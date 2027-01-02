@@ -69,15 +69,21 @@ BLIND_S = 60.0                                  # no hold known and no way to lo
 
 def _look():
     """-> (the hold's line or None, could not look). Stop all counts like a pause. A failed write or config falls back
-    to `pause.peek` (reads only); an unreadable `ps` with nothing recorded is "could not look", never "free"."""
+    to `pause.peek` (reads only); an unreadable `ps` with nothing recorded is "could not look", never "free"; so is an unreadable
+    record of the pause (the second is the reason then)."""
     cfg = None
     try:
         cfg = config.load()
         from . import stopall
-        msg = stopall.line() or pause.line(cfg)
+        msg = stopall.line()
+        if not msg and (broken := pause.read().get("broken")):
+            return None, broken                 # holds every start (`pause.line`); this only answers who waits
+        msg = msg or pause.line(cfg)
         return msg, bool(not msg and pause.apps(cfg) and pause._last["comms"] is None)
     except (Exception, SystemExit):  # noqa: BLE001 - one failed look never ends a wait
         try:
+            if broken := pause.read().get("broken"):
+                return None, broken
             msg = pause.peek(cfg)
         except (Exception, SystemExit):  # noqa: BLE001
             msg = None
@@ -100,7 +106,8 @@ def wait(max_min=None, out=None):
             if not blind:
                 return 0
             if not warned:
-                print("pause wait: could not look at the running apps; trying again for 1 minute", file=sys.stderr, flush=True)
+                why = blind if isinstance(blind, str) else "could not look at the running apps"
+                print(f"pause wait: {why}; trying again for 1 minute", file=sys.stderr, flush=True)
                 warned = True
             blind_t = now if blind_t is None else blind_t
             if now - blind_t >= BLIND_S:

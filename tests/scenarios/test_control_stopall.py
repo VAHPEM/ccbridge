@@ -35,7 +35,7 @@ def test_restarts_that_race_and_are_cut_off_bring_each_job_back_once():
         assert max(len(w.jobs_of(t)) for t in ids) == 2, "a job was started twice"
 
 
-@differs("CTRL-7", "control", "stopped and never listed")
+@checks("CTRL-7")
 def test_a_stop_that_is_cut_off_has_listed_what_it_stopped():
     with world.World(config=NOW) as w:
         ids = begun(w, "One", "Two", "Three")

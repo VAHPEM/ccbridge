@@ -62,7 +62,7 @@ class FakeParts:
     def find(self, cfg, only=None):
         return {k: list(v) if not only or k == only else [] for k, v in self.found.items()}, []
 
-    def stop_everything(self, cfg, only=None):
+    def stop_everything(self, cfg, only=None, before=None):
         self.seen_state.append(stopall.read()["state"])
         found, _ = self.find(cfg, only)
         if only:                                         # the second look: nothing new
@@ -494,7 +494,7 @@ def test_restart_all_stop_all_meanwhile_keeps_restopped(env, monkeypatch):
     def start(kind, x, cfg, by, when):
         p.starts.append(sp.public(kind, x))
         if sp.public(kind, x) == j2:                    # j1, the pane and j2 run again; Ve presses Stop all
-            monkeypatch.setattr(p, "stop_everything", lambda cfg, only=None: (
+            monkeypatch.setattr(p, "stop_everything", lambda cfg, only=None, before=None: (
                 {"jobs": [] if only else [dict(j1)], "merge": [],
                  "panes": [] if only else [{"repo": "/r", "pane": 1, "key": "k", "mid": True, "armed": False}]}, []))
             stopall.stop_all("board")

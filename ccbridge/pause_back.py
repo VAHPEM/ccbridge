@@ -153,6 +153,7 @@ def _cut_off(e, by):
 def _start(p, kind, e, cfg, by, when):
     """-> ("started" | "skipped" | "failed" | "kept" | "hand" | "held" | "wait", why). "hand": only a person can."""
     from . import jobbrake, jobs, jobtokens, pause_step, resources, tasks
+    from .orch_base import OnlyBlocked
     x, why = jobbrake.item(e["item"]) if kind == "jobs" else (dict(e["item"]), None)
     if why:
         return "skipped", why
@@ -181,6 +182,10 @@ def _start(p, kind, e, cfg, by, when):
                 return "wait", "an earlier start of it is under way or was cut off"
             x["job"] = t.last_job.id            # an earlier try's job never ran: not "run since"
         x.update(note=NOTE, trigger="pause off")
+        try:
+            return p.start(kind, x, cfg, by, when)
+        except OnlyBlocked as ex:               # the same at every later try: off the list, and said
+            return "hand", str(ex)
     elif kind == "jobs":
         j = jobs.Job(config.jobs_dir() / x["job"])
         x["note"] = NOTE                        # a bare job's prompt speaks of the pause, not of Stop all
@@ -189,6 +194,20 @@ def _start(p, kind, e, cfg, by, when):
         if any(_ran(c) for c in jobs.where("parent", x["job"])):
             return "skipped", "resumed already"     # an earlier try died between the start and the list
     return p.start(kind, x, cfg, by, when)
+
+
+def first(task_id, job_ids=()):
+    """What a pause stopped goes on before all that waits. -> (is the task itself on the list, why it waits for those that are, or None).
+    `job_ids`: the task's jobs; an entry listed while the store was away names its job only.
+    Not for one whose start failed: that is tried again later, or not by itself; nor for one whose stop was cut off while it still runs
+    (`_ending`): it holds a slot of its own, and may run for hours."""
+    jobs = pause.read()["stopped"]["jobs"]
+    if any(e["item"].get("task") == task_id or e["item"].get("job") in job_ids for e in jobs):
+        return True, None
+    names = [pause._label("jobs", e) for e in jobs if not e.get("why") and not _ending("jobs", e["item"])]
+    n, more = len(names), ", ..." if len(names) > 3 else ""
+    return False, (f"{n} job{'s' if n > 1 else ''} that the pause stopped go{'' if n > 1 else 'es'} on first: "
+                   f"{', '.join(names[:3])}{more}") if n else None
 
 
 # --- Restart all ------------------------------------------------------------------------------------------------
@@ -204,7 +223,11 @@ def give(d):
     """Restart all ends a pause: its list joins `d`'s (stopall.json's, or a dry run's copy), each item once; not one
     whose start was cut off (`starting`). -> `d`."""
     from . import stopall
-    for k, e in pause.listed(pause.read(strict="Restart all"), kinds=pause.KINDS):
+    from .orch_base import OrchestratorError
+    of_pause = pause.read(strict="Restart all")
+    if of_pause.get("broken"):                  # it may name stopped work: only `pause off` moves it aside
+        raise OrchestratorError(pause._paused(of_pause))
+    for k, e in pause.listed(of_pause, kinds=pause.KINDS):
         if not e.get("starting"):
             d["stopped"][k] = stopall._add(d["stopped"].get(k) or [], [e["item"]])
     return d

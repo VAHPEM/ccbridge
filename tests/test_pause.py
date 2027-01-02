@@ -227,14 +227,54 @@ def test_survives_a_restart_and_a_broken_state_file(w, monkeypatch):
     pause_step.step()                                                     # its list and the recovery both know it: once
     recover.run(cfg, "cli")
     assert len(w.ids()) == 2 and len(set(w.ids())) == 2
-    for bad in ("{", "[]", '{"paused": "yes", "stopped": 3, "app": 1, "seq": "x"}',
-                '{"stopped": {"jobs": [1, {"item": 2}]}}'):
-        if tasks.on() and bad == "{":
-            continue                                                      # no row can say that
+    for bad in ('{"paused": "yes", "stopped": 3, "app": 1, "seq": "x"}', '{"stopped": {"jobs": [1, {"item": 2}]}}'):
         store_both.put_doc(pause.path(), json.loads(bad)) if tasks.on() else pause.path().write_text(bad)
         assert free(pause.status()) and pause.line() is None
     store_both.put_doc(pause.path(), None)
     assert free(pause.status())
+
+
+@pytest.mark.parametrize("bad", ["{", "[]", ""])
+def test_record_that_cannot_be_read_is_a_pause_until_pause_off(w, capsys, bad):
+    if tasks.on():
+        pytest.skip("with the store the record is a row; its files: test_store_kv_pause")
+    pause.path().parent.mkdir(parents=True, exist_ok=True)
+    pause.path().write_text(bad)
+    for said in (pause.line(), pause.status()["held"], pause.peek()):
+        assert "pause.json cannot be read" in said and "`ccbridge pause off`" in said
+    assert pause.status()["paused"] and pause.no_merge() and not pause_step.nudge()
+    for refused in (lambda: pause.pause("cli"), lambda: stopall.restart_all("cli"), lambda: stopall.restart_all("cli", dry_run=True)):
+        with pytest.raises(OrchestratorError, match="pause.json cannot be read"):
+            refused()
+    assert pause.path().read_text() == bad and stopall.read()["state"] == "running"
+    assert cli.main(["pause", "off", "--dry-run"]) == 0 and pause.path().read_text() == bad
+    capsys.readouterr()
+    assert cli.main(["pause", "off"]) == 0
+    assert "pause.json.corrupt" in capsys.readouterr().out
+    assert pause.path().with_name("pause.json.corrupt").read_text() == bad
+    assert free(pause.status()) and pause.read()["owed"]                  # the queue starts again by itself
+
+
+def test_stopped_job_goes_before_the_queue(w):
+    """Until it runs again no other task starts; nobody waits for one whose start failed."""
+    def entry(**more):
+        return dict({"item": {"job": "j1", "task": "t-one"}, "name": "One", "n": 1}, **more)
+    pause.update(lambda d: d["stopped"].update(jobs=[entry()]))
+    assert pause_back.first("t-one") == (True, None)
+    assert pause_back.first("t-two") == (False, "1 job that the pause stopped goes on first: One")
+    assert pause_back.first("t-two", ["j0", "j1"]) == (True, None)        # listed without the store: its job only
+    pause.update(lambda d: d["stopped"].update(jobs=[entry(why="no room")]))
+    assert pause_back.first("t-one") == (True, None) and pause_back.first("t-two") == (False, None)
+
+
+def test_a_listed_job_that_still_runs_holds_up_nobody(w):
+    """Its stop was cut off and it runs on, in a slot of its own; once it has ended it goes first again."""
+    t, j = w.task("One")
+    j.ask_stop()
+    pause.update(lambda d: d["stopped"].update(jobs=[{"item": {"job": j.id, "task": t.id}, "name": "One", "n": 1}]))
+    assert j.status() == "running" and pause_back.first("t-two") == (False, None)
+    j.update(status="stopped")
+    assert pause_back.first("t-two") == (False, "1 job that the pause stopped goes on first: One")
 
 
 # --- every start path while paused ----------------------------------------------------------------------------------------
@@ -368,6 +408,17 @@ def test_pause_off_failed_start_stays_listed_then_again(w, monkeypatch):
     w.env["t"][0] += pause.RETRY_S
     pause_step.step()
     assert w.ids() == [u.id, t.id] and free(pause.status())
+
+
+def test_pause_off_task_with_only_blocked_problems_is_said_and_not_tried_again(w, monkeypatch):
+    w.task("a")
+    pause.pause("cli")
+    monkeypatch.setattr(orch_tasks, "ledger_state", lambda cfg, t: {"problems": [{"id": "P1", "title": "x", "status": "blocked"}], "questions": []})
+    res = pause.resume("cli")
+    assert w.ids() == [] and "ccbridge reopen" in res["errors"][0] and not res["waiting"]
+    w.env["t"][0] += pause.RETRY_S
+    pause_step.step()
+    assert w.ids() == [] and free(pause.status())
 
 
 def test_pause_off_pause_again_meanwhile_and_two_callers(w, monkeypatch):

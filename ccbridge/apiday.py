@@ -300,12 +300,10 @@ class Guard(localmodel.Guard):
 
 
 def guard(job, cfg, child, relay=None):
-    """The started guard of an API job, None for every other. The child's start is noted, for `end_orphans`."""
+    """The started guard of an API job, None for every other."""
     if job.meta.get("billing") != API:
         return None
-    g = Guard(job, cfg or config.load(), child, relay).start()
-    job.update(child_start=jobs.proc_start(job.child_pid))
-    return g
+    return Guard(job, cfg or config.load(), child, relay).start()
 
 
 # --- when the runner dies, and its guard with it ----------------------------------------------------------------------

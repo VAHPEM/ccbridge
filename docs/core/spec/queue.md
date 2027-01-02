@@ -145,7 +145,7 @@ A card whose model fills it can be given whole to one job: the model stops for i
 - **QUEUE-12** While Stop all, a pause or an unreachable store holds, no queued task SHALL start, and each keep its place.
   Seen by: pause for an hour with a free slot: nothing starts; after it the order is the same.
 - **QUEUE-13** A task whose every open problem is `blocked` SHALL get neither a job nor a place in the queue, and the refusal name those problems and
-  `ccbridge reopen` (differs from Python: it starts a job that ends at once).
+  `ccbridge reopen`.
   Seen by: block the last problem and continue the task: exit 2, both are named, no job was made.
 - **QUEUE-14** A task that waits for an account's usage limit SHALL hold up only tasks that would use the same account and the same way of billing
   (differs from Python: a start by command does not ask for the limit, only the pass over the queue does).

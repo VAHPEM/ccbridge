@@ -46,7 +46,7 @@ QUEUE-17 test_queue_people.py::test_an_idle_persons_slots_are_lent
 QUEUE-17 differs: test_queue_people.py::test_a_slot_that_was_lent_goes_back_to_its_person | a task that waits in the queue does not count as waiting, so the next pass of the borrower takes the slot again
 QUEUE-49 test_queue_people.py::test_another_person_sees_only_that_a_thing_is_taken
 QUEUE-42 slow: | that the service alone brings the model back takes up to 20 minutes; measured once on Python: not back after 1260 s, only `ccbridge tick` does it
-QUEUE-13 differs: test_queue_faults.py::test_a_task_with_only_blocked_problems_gets_no_job | it starts a job that ends at once
+QUEUE-13 test_queue_faults.py::test_a_task_with_only_blocked_problems_gets_no_job
 QUEUE-8 test_queue_away.py::test_a_start_that_broke_leaves_the_task_in_its_place test_queue_pause.py::test_a_start_a_pause_broke_leaves_the_task_in_its_place
 QUEUE-11 test_queue_away.py::test_after_a_restart_the_lost_job_goes_on_before_the_queue
 QUEUE-12 test_queue_away.py::test_nothing_starts_while_the_store_is_away_and_what_is_held_stays_held

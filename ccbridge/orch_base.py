@@ -21,6 +21,10 @@ class OrchestratorError(Exception):
     """A refusal: nothing was changed; fix the call or the state, then retry (exit 2)."""
 
 
+class OnlyBlocked(OrchestratorError):
+    """Every open problem of the task is blocked: no start helps until a person reopens one or answers."""
+
+
 class OperationFailed(OrchestratorError):
     """Something was attempted and failed (a beacon step, teardown, a finish commit, a merge, a ledger helper,
     a copy): inspect the state before retrying (exit 1)."""

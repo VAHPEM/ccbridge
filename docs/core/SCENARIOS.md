@@ -70,7 +70,7 @@ test a batch again for good reasons, and the repeat gets the same answer. `gate.
 5. Wait with `until`, never with a fixed sleep. Where the specification gives a time, add `w.slack()` for a slow machine.
    With the store on, the first start also starts that person's service, which looks at the queue about once a minute. A scenario about one pass,
    or about a slot that stays free, sets `queue_round="off"`; else it is red only on a slow machine.
-   After `pause off` the service starts waiting tasks with any `queue_round`, in Python also before the job the pause stopped (CTRL-17).
+   After `pause off` the service starts waiting tasks with any `queue_round`, after the jobs the pause stopped (CTRL-17).
 6. Do races for real: processes started at once, a kill in the middle, often enough. See the scenario red once on a copy of the tree with the lock or
    the check taken out (copy the tree to a folder of your own, break it there, run the file there). Widen the gap in both copies, the broken one
    and a whole one, if it is rarely hit. Copies go below `.cache/` or `tmp/`, which git ignores.

@@ -7,7 +7,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import world  # noqa: E402
-from marks import checks, differs  # noqa: E402
+from marks import checks  # noqa: E402
 
 STUBBORN = {"FAKE_BEACON_SESSIONS": json.dumps(["setsid sh -c 'trap \"\" INT TERM HUP; while :; do sleep 1; done' &"])}
 
@@ -71,7 +71,7 @@ def test_a_stop_that_was_cut_off_is_still_the_persons():
         assert all(len(w.jobs_of(t)) == 1 for t in ids), "a stopped job was continued"
 
 
-@differs("CTRL-3", "control", "is already lost")
+@checks("CTRL-3")
 def test_no_signal_goes_to_a_process_nobody_can_look_at():
     with world.World() as w:
         a, _ = w.new("Alpha")

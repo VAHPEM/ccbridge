@@ -272,6 +272,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         child = subprocess.Popen(apiday.bound(job, cmd, env), **kw)     # billing api: it ends with this runner
     state["child"], pid = child, box.pid(child)
     state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
+    job.update(child_start=jobs.proc_start(pid))     # before the pid: who reads that one finds its start (`jobs.stop`, `apiday.end_orphans`)
     job.child_pid = pid
     state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else apiday.guard(job, state.get("cfg"), child, state.get("api"))
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end

@@ -1,29 +1,25 @@
 # The part `control` (docs/core/spec/control.md): which scenario shows each requirement, or why none does. Form: docs/core/SCENARIOS.md
 CTRL-1 test_control_stop.py::test_a_stop_that_was_cut_off_is_still_the_persons
 CTRL-2 test_control_stop.py::test_a_stopped_job_is_gone_with_everything_it_began
-CTRL-3 differs: test_control_stop.py::test_no_signal_goes_to_a_process_nobody_can_look_at | without a process list it sends no signal, but says that the job is already lost and ends with 0
+CTRL-3 test_control_stop.py::test_no_signal_goes_to_a_process_nobody_can_look_at
 CTRL-4 test_control_race.py::test_no_start_passes_a_stop_and_none_is_missed
 CTRL-5 test_control_race.py::test_no_start_passes_a_stop_and_none_is_missed
 CTRL-6 test_control_reach.py::test_a_safe_stop_waits_for_what_is_busy_until_its_deadline
-CTRL-7 test_control_stopall.py::test_restarts_that_race_and_are_cut_off_bring_each_job_back_once test_control_bg.py::test_restart_all_brings_back_the_runs_and_panes_that_stop_all_stopped_and_no_other
-CTRL-7 differs: test_control_stopall.py::test_a_stop_that_is_cut_off_has_listed_what_it_stopped | the list is written after the last stop: one that is cut off loses what it had stopped
+CTRL-7 test_control_stopall.py::test_restarts_that_race_and_are_cut_off_bring_each_job_back_once test_control_bg.py::test_restart_all_brings_back_the_runs_and_panes_that_stop_all_stopped_and_no_other test_control_stopall.py::test_a_stop_that_is_cut_off_has_listed_what_it_stopped
 CTRL-8 outside: | needs a process that outlives SIGKILL: one of another Linux account or one stuck in the kernel; either takes root, so it is not in tests/OUTSIDE_BOX either
 CTRL-9 test_control_merge.py::test_a_merge_lands_whole_or_goes_back_to_the_front
 CTRL-10 differs: test_control_stopall.py::test_a_stop_record_nobody_can_read_counts_as_stopped | an unreadable record counts as running
 CTRL-11 test_control_reach.py::test_it_touches_only_the_work_of_the_person_who_gave_it | jobs of two persons; that the other one's entry still merges is not shown
-CTRL-12 test_control_stopall.py::test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set test_control_bg.py::test_a_restart_starts_the_panes_then_the_jobs_then_the_background_runs | the place of lost things in the order is not shown
-CTRL-12 differs: test_control_bg.py::test_a_restart_starts_the_merge_queue_before_the_background_runs | the merge queue starts after the background work
+CTRL-12 test_control_stopall.py::test_a_restart_starts_one_after_the_other_at_the_distance_that_was_set test_control_bg.py::test_a_restart_starts_the_panes_then_the_jobs_then_the_background_runs test_control_bg.py::test_a_restart_starts_the_merge_queue_before_the_background_runs | the place of lost things in the order is not shown
 CTRL-13 test_control_stopall.py::test_a_restart_without_free_memory_names_what_it_did_not_start
 CTRL-14 test_control_stopall.py::test_restarts_that_race_and_are_cut_off_bring_each_job_back_once
 CTRL-15 test_control_pause.py::test_a_pause_outlives_a_restart_of_the_machine
 CTRL-16 test_control_bg.py::test_a_pause_leaves_the_panes_and_the_board_alone
-CTRL-17 test_control_pause.py::test_what_a_pause_stopped_goes_on_in_its_own_run
-CTRL-17 differs: test_control_pause.py::test_two_jobs_a_pause_stopped_both_go_on_before_what_waited | the two start `restart_all_spacing_s` apart, and a task from the queue takes the slot in between
-CTRL-18 differs: test_control_pause.py::test_an_open_program_holds_new_work_and_lets_running_jobs_go_on | the path is compared with the program's short name, so nothing is ever held
+CTRL-17 test_control_pause.py::test_what_a_pause_stopped_goes_on_in_its_own_run test_control_pause.py::test_two_jobs_a_pause_stopped_both_go_on_before_what_waited
+CTRL-18 test_control_pause.py::test_an_open_program_holds_new_work_and_lets_running_jobs_go_on
 CTRL-19 test_control_pause.py::test_the_arguments_of_an_open_program_are_kept_nowhere | Python has no finer log level to set
 CTRL-20 test_control_pause.py::test_a_worker_may_wait_for_the_end_of_a_pause
-CTRL-21 test_control_pause.py::test_a_wait_that_cannot_look_ends_after_a_minute_unless_it_saw_a_hold
-CTRL-21 differs: test_control_pause.py::test_a_wait_says_that_the_record_of_the_pause_is_unreadable | an unreadable pause record counts as free
+CTRL-21 test_control_pause.py::test_a_wait_that_cannot_look_ends_after_a_minute_unless_it_saw_a_hold test_control_pause.py::test_a_wait_says_that_the_record_of_the_pause_is_unreadable
 CTRL-22 test_control_recover.py::test_many_passes_that_are_killed_continue_each_lost_job_once test_control_runner.py::test_a_job_whose_process_cannot_be_looked_at_is_not_lost | the runner's death in the same boot: CTRL-26; without a process list Python's `recover` refuses as a whole
 CTRL-23 test_control_recover.py::test_what_a_person_stopped_or_gave_up_is_left_and_the_rest_goes_on
 CTRL-24 test_control_recover.py::test_many_passes_that_are_killed_continue_each_lost_job_once
@@ -54,6 +50,6 @@ CTRL-48 test_control_reach.py::test_what_is_given_while_the_store_is_away_holds_
 CTRL-49 differs: test_control_runner.py::test_a_lost_job_gets_a_record_also_when_recovery_is_off | nothing is recorded for it
 CTRL-50 test_control_race.py::test_no_start_passes_a_stop_and_none_is_missed | a job that survives the first stop (exit 1) needs what CTRL-8 needs
 CTRL-51 test_control_bg.py::test_restart_all_brings_back_the_runs_and_panes_that_stop_all_stopped_and_no_other
-CTRL-52 differs: test_control_pause.py::test_a_pause_record_nobody_can_read_counts_as_paused | an unreadable pause record counts as free
+CTRL-52 test_control_pause.py::test_a_pause_record_nobody_can_read_counts_as_paused
 CTRL-53 test_control_recover.py::test_what_a_person_stopped_or_gave_up_is_left_and_the_rest_goes_on | stopped, abandoned and waiting for a person; the other states are not shown
-CTRL-54 differs: test_control_pause.py::test_only_a_reset_ends_a_pause_whose_record_nobody_can_read | there is no `--reset`; it ends with 0
+CTRL-54 differs: test_control_pause.py::test_only_a_reset_ends_a_pause_whose_record_nobody_can_read | there is no `--reset`: `pause off` moves the file aside at once and ends with 0

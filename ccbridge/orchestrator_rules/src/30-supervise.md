@@ -14,7 +14,7 @@ step: supervise
 nodes: orchestrator, app
 step: supervise
 - Before you act on a task: `ccbridge task show <task>`; carry no facts over from another.
-- A job ended: read `ccbridge digest <job>`, then `ccbridge task continue <task> --note "..."`. Reopen blocked problems first (`ccbridge reopen`), or it ends at once.
+- A job ended: read `ccbridge digest <job>`, then `ccbridge task continue <task> --note "..."`. Reopen blocked problems first (`ccbridge reopen`), or it is refused.
 - A task stalls: read its evidence and dead ends, give an idea: `ccbridge lead <task> <parent> "<idea>" --pick --why "..."`.
 - A job failed: read its error and `ccbridge doctor`, repair the cause, continue. `ccbridge stop <job>` when it went wrong, or at a checkpoint when its context (board: `ctx`) is far too large. It keeps its model unless you pass `--model` (with `--model-why`).
 - With `auto_round`, ccbridge applies finished reviews and continues tasks after your logged decision. It never accepts or rejects for you. A failed `auto:` line stays: do what it says.

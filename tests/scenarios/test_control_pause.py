@@ -46,7 +46,7 @@ def game_open(w):
     return a, pid
 
 
-@differs("CTRL-18", "control", "does not wait")
+@checks("CTRL-18")
 def test_an_open_program_holds_new_work_and_lets_running_jobs_go_on():
     with world.World(config={"max_parallel": 2}) as w:
         a, game = game_open(w)
@@ -71,7 +71,7 @@ def test_the_arguments_of_an_open_program_are_kept_nowhere():
         assert not w.sh(f"grep -rl {MARKED} {world.STATE} || true")
 
 
-@differs("CTRL-52", "control", "a job started")
+@checks("CTRL-52")
 def test_a_pause_record_nobody_can_read_counts_as_paused():
     with world.World(store=False) as w:
         w.cc("pause", "on")
@@ -102,7 +102,7 @@ def test_what_a_pause_stopped_goes_on_in_its_own_run():
         world.until(lambda: w.tick() and w.jobs_of(waited), "then the one that waited", 120 + w.slack())
 
 
-@differs("CTRL-17", "control", "a later one went first")
+@checks("CTRL-17")
 def test_two_jobs_a_pause_stopped_both_go_on_before_what_waited():
     with world.World(config=dict(NOW, max_parallel=2)) as w:
         ran = [w.new(t)[0] for t in ("One", "Two")]
@@ -174,7 +174,7 @@ def test_a_wait_that_cannot_look_ends_after_a_minute_unless_it_saw_a_hold():
         assert saw.result().code == 3
 
 
-@differs("CTRL-21", "control", "without a word")
+@checks("CTRL-21")
 def test_a_wait_says_that_the_record_of_the_pause_is_unreadable():
     with world.World(store=False) as w:
         w.write(world.STATE + "/pause.json", "{broken")

@@ -209,6 +209,23 @@ class TestTaskFlow(TaskBase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("answer #1 first", p.stderr)
 
+    def test_continue_refused_when_every_open_problem_is_blocked(self):
+        env = {"FAKE_BEACON_SCENARIO": "blocked"}
+        t, _ = self.new_task(extra_env=env)
+        self.tick(extra_env=env)
+        self.settle(t)
+        p = self.cc("task", "continue", t.id, "--note", "go", check=False, extra_env=env)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn(f"`ccbridge reopen {t.id} P1 ", p.stderr)
+        self.assertEqual((len(t.data["jobs"]), t.data.get("pending_note")), (1, None))
+        t.update(status="queued", queued_reason="waits")        # blocked while it waited: it leaves the queue, tried once
+        said = [self.cc("tick", "--no-window", extra_env=env).stdout for _ in range(2)]
+        self.assertEqual([f"could not start {t.id}" in x for x in said], [True, False], said)
+        self.assertEqual((len(t.data["jobs"]), t.data["status"]), (1, "active"))
+        self.cc("reopen", t.id, "P1", "--note", "try again", "--why", "it can go on")
+        self.cc("task", "continue", t.id, extra_env=env)
+        self.assertEqual(len(t.data["jobs"]), 2)
+
     def test_dirty_checkout_changes_are_never_committed_with_the_task(self):
         (self.repo / "mine.txt").write_text("Ve's own work in progress\n")
         t, out = self.new_task(None, None, "--worktree", "no")

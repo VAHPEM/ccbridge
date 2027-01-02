@@ -31,7 +31,7 @@ class SafeParts(FakeParts):
         return [(k, x, "turn running") for k in ("jobs", "panes", "merge", "bg") for x in found.get(k) or []
                 if sp.label(k, x) in self.busy_ids]
 
-    def stop_everything(self, cfg, only=None, found=None, soft=False):
+    def stop_everything(self, cfg, only=None, found=None, soft=False, before=None):
         self.seen_state.append(stopall.read()["state"])
         if found is None:
             found, _ = self.find(cfg, only)

@@ -51,7 +51,7 @@ class Parts(FakeParts):  # noqa: F405
                                 "bg": [dict(BG)]})
         self.hook = lambda: None
 
-    def stop_everything(self, cfg, only=None, found=None, soft=False):
+    def stop_everything(self, cfg, only=None, found=None, soft=False, before=None):
         got = {k: list(v) if not only or k == only else [] for k, v in self.found.items()}
         self.stops += [stopall._key(x) for v in got.values() for x in v]
         self.found.update({k: [] for k, v in got.items() if v})

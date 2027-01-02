@@ -225,6 +225,7 @@ class Defer(Base):
         job.p.side_effect = lambda n: Path(self.tmp.name) / n
         with mock.patch.object(runner.subprocess, "Popen", popen), \
                 mock.patch.object(runner.jobkill, "Watch") as w, \
+                mock.patch.object(runner.jobs, "proc_start", return_value=None), \
                 mock.patch.object(runner, "stop_requested", return_value=False):
             w.return_value.start.return_value = None
             runner.spawn_child(job, ["x"], self.tmp.name, None, {}, runner.mcp_env(self.meta(), config.load()))

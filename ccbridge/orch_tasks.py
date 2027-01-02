@@ -6,11 +6,11 @@ import json
 import os
 import time
 
-from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobhand, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, tasks, untrusted
+from . import ab_experiment, apiday, billing, box, config, ext, gitsafe, jobhand, jobs, leanstart, ledgerio, model_table, pause, resources, stopall, stream, tasks, untrusted
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
-    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
+    OnlyBlocked, OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
     refuse_inside_worker, run_steps, setup_step, write_graph)
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
@@ -166,16 +166,19 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg, away=""):
     saying why it was queued): another task's live job holds one of its resources, an older queued task waits for
     one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start time), so it counts as
     starting (a slot, its working tree, its holds) while that process lives. A REQ's task that may not start now: `start_refusal`."""
+    from . import pause_back
+    stopped, first = pause_back.first(t.id, t.data.get("jobs") or ())      # a pause stopped its job: nobody in the queue is ahead of it
+
     def look():
         if busy := jobs.active_job_in(wd):
             raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-        blocked = resources.blockers(t.id, resources.claims(d), given=d.get("hold_amounts") or {})
+        blocked = resources.blockers(t.id, resources.claims(d), queued=[] if stopped else None, given=d.get("hold_amounts") or {})
         return blocked, not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
     queue_round.still(t)             # from the queue: nobody else took it since
     blocked, full = look()
     if why := orch_reqtasks.start_refusal(d):
         raise OrchestratorError(why)
-    if held := pause.line(cfg):      # paused, or an app of `pause_apps` is open: every task start ends here
+    if held := pause.line(cfg) or first:      # paused, or an app of `pause_apps` is open: every task start ends here
         _queue(t, held)
         return None, f"queued: {held}"
     if not blocked and not full and watch_round.on():     # it would start: from a new look, not the round's
@@ -203,11 +206,35 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg, away=""):
         return None, f"queued: {e} (`ccbridge tick` starts it when it is free)"
 
 
+def only_blocked(t, s):
+    """Why no job of `t` has anything to do: every open problem in its ledger state `s` is blocked. Else None."""
+    blocked = [p for p in s["problems"] if p["status"] == "blocked"]
+    if not blocked or any(p["status"] in WORKER_OPEN for p in s["problems"]):
+        return None
+    if s["questions"]:
+        return f"every open problem waits on a question: answer {', '.join('#%s' % q['id'] for q in s['questions'])} first"
+    return f"every open problem of task {t.id} is blocked, so a job would end at once. Reopen what can go on, then continue it:\n" + "\n".join(
+        f"  {p['id']} {stream.one_line(p.get('title'), 120)}: `ccbridge reopen {t.id} {p['id']} --note '...' --why '...'`" for p in blocked)
+
+
+def _still_to_do(t, cfg):
+    """A task taken from the queue whose last open problem was blocked while it waited: it leaves the queue, else every look would try it again."""
+    try:
+        why = only_blocked(t, ledger_state(cfg, t)) if t.data.get("jobs") else None
+    except ledgerio.LedgerOpError:
+        return                   # as `continue_task`: a ledger that cannot be read stops no start
+    if why:
+        t.update(lambda d: d.update(status="active", queued_reason=None, waiting_for=None) if d.get("status") == "queued" else None)
+        raise OnlyBlocked(why)
+
+
 def start_task(t, cfg, window=True):
     """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch.
     -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource."""
     stopall.refuse()             # Stop all: before anything (`tick`, `task new`, `continue`)
     _mast(t)                     # FAIL CLOSED: before any job exists
+    if getattr(t, "from_queue", False):
+        _still_to_do(t, cfg)
     bhome, bpy = beacon_paths(cfg)
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
     wd, run, away = t.data["workdir"], t.data["beacon_run"], model_table.away(t.data, cfg)       # asks the server: not under the lock
@@ -312,9 +339,8 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False, apply=Non
         if not workable and not blocked and (proposed := [p["id"] for p in s.get("proposed") or []]):
             raise OrchestratorError(f"nothing left for the worker but the proposed problem(s) {', '.join(proposed)}: "
                                     "`ccbridge problems` then `ccbridge accept|reject` first")
-        if not workable and blocked and s["questions"]:
-            ids = ", ".join(f"#{q['id']}" for q in s["questions"])
-            raise OrchestratorError(f"every open problem waits on a question: answer {ids} first")
+        if why := only_blocked(t, s):
+            raise OnlyBlocked(why)
         if not workable and not blocked:
             pend = [p["id"] for p in s["pending"]]
             raise OrchestratorError("nothing left for the worker" + (f"; verify {', '.join(pend)} first" if pend

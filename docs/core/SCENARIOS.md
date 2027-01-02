@@ -21,6 +21,7 @@ A scenario with a restart also needs a system that lets a user give a room a boo
 say why; `pytest -rs tests/test_scenario_cover.py` names each of them. They never pass without having run.
 
 Time: all 22 files, 4 side by side, took 1728 s (111 passed) on a machine with 32 threads and a load of 157 to 282; the longest file took 598 s.
+The files of `merge` and `ledger`, 6 side by side on the same machine, took 640 s (140 passed).
 The goal is 5 minutes on an idle machine. That was not measured: the machine was never idle.
 
 ## What a scenario starts from
@@ -48,6 +49,7 @@ In the room are a ccbridge home, a repository whose remote is a folder, a Postgr
 `panes.py` opens real panes with a stand-in in them, `merges.py` brings a task to the merge queue and
 holds its batch at the tests until `gate.answer(code)`. The answer belongs to the task's work, not to the batch's folder or number: the product may
 test a batch again for good reasons, and the repeat gets the same answer. `gate.runs()` counts the test runs, `merges.over(w)` says that none is left.
+`batches.py`, `byrule.py`, `reviews.py` and `clicks.py` have what the part `merge` needs: batches with tests of their own, merges by rule, reviews, approvals.
 
 ## Write a scenario
 
@@ -86,9 +88,11 @@ test a batch again for good reasons, and the repeat gets the same answer. `gate.
 | reason | meaning |
 |---|---|
 | `differs` | Python is known to do otherwise, and the specification says so at the id. The scenario is marked `@differs(id, part, sees)`. On Python it has to fail with an assertion whose text matches `sees`; it is red when it passes there or fails for anything else. On Rust it has to pass |
-| `not built` | the part or the function does not exist in Python |
+| `not built` | the part or the function does not exist in Python, or beacon keeps the rule and its stand-in cannot show it |
 | `outside` | it needs the real systemd, a restart of the real machine, Docker, a real account or a second Linux user. If it can run outside the box, its test is named here and in `tests/OUTSIDE_BOX` |
 | `slow` | it needs real time that no setting shortens |
+
+A text that begins with `in beacon: ` is about a rule of that separate program: a scenario there, green on Python, shows only that ccbridge's command passes the question on and shows the refusal.
 
 An id may have a line with a scenario and one with `differs`, when Python keeps a part of it. The text after `|` also says what a scenario leaves out.
 When Python is repaired, its `differs` scenario turns red: make it `@checks`, and take the mark out of the list and the specification.
@@ -102,7 +106,7 @@ a source name of ccbridge (also in a text that is run, or put together from part
 | stand-in | does | does not |
 |---|---|---|
 | Claude (`tests/fake_claude.py`) | takes the words of the command, writes the session's log, ends | think, call tools, reach a network |
-| beacon (`tests/fake_beacon/`) | keeps a ledger, runs a worker until `let_go`, writes its log, can end blocked, at a usage limit or with a call left open | ask a model; judge; its ledger has only what the core reads |
+| beacon (`tests/fake_beacon/`) | keeps a ledger, runs a worker until `let_go`, writes its log, can end blocked (with a reason), at a usage limit or with a call left open | ask a model; judge; its ledger has only what the core reads |
 | a pane's program (`pane_agent.py`) | runs the commands a scenario gives it, inside a real pane host | draw Claude's screen |
 | a restart (`w.reboot`) | a new room with its own boot identity and boot time, same files | run the boot's units: the scenario starts the service itself |
 | a second person (`w.person`) | another user number, home and repository | be another Linux account: what rests on that account's rights is `outside` |
@@ -127,6 +131,11 @@ Each on a copy of the tree with the named thing taken out; the same scenario hol
 | one live job per task | the start lock | 8 jobs after 2 starts |
 | holds | the start lock, store off | two jobs held the same thing |
 | a start killed between its claim and its runner | the place in the queue, given up before the start | the task never started |
+| a review's findings | all three layers against doubles | one finding became several problems |
+| what is tested is what is merged | both looks at the worktree before main moves | the changed task was not tested again |
+| checks count for their tree | the look at the tree | work whose check was broken later counted as checked |
+| a worker decides nothing | the refusal inside a worker | the worker answered its own question |
+| only blocked problems | the look at them | `ccbridge task continue` started a job |
 | a pass is for one person | both checks of whose task it is | the other person's task took the slot |
 | Stop all against starts | the start lock in Stop all | a job began after Stop all was recorded |
 | recovery | the claim, the pass lock and the start's own check, store off | 2, 4 and 5 jobs instead of 2 each |

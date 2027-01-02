@@ -1,0 +1,51 @@
+# docs/core/spec/door.md -> what shows it. The form: docs/core/SCENARIOS.md
+DOOR-1 test_door_line.py::test_one_service_has_the_door_and_the_next_one_takes_it_over_from_a_dead_one
+DOOR-1 differs: test_door_line.py::test_a_second_service_names_the_process_of_the_first | Python names the lock file, so a person has to search for the process
+DOOR-2 test_door_line.py::test_one_service_has_the_door_and_the_next_one_takes_it_over_from_a_dead_one
+DOOR-3 test_door_line.py::test_one_service_has_the_door_and_the_next_one_takes_it_over_from_a_dead_one | not the case of a separate account for the core: that needs a second Linux user
+DOOR-4 test_door_line.py::test_a_command_sends_nothing_to_a_socket_of_another_account
+DOOR-5 test_door_line.py::test_the_door_opens_only_with_the_store_and_says_why_not
+DOOR-5 differs: test_door_line.py::test_the_service_runs_without_the_store | the whole service stays away, so a person has no board that says why
+DOOR-6 test_door_rights.py::test_the_account_says_who_calls_and_no_word_of_the_caller_does
+DOOR-7 test_door_rights.py::test_nobody_and_who_has_left_get_one_sentence_and_no_service | not `root`: the room has one user
+DOOR-8 differs: test_door_rights.py::test_an_open_line_ends_when_its_person_has_left | an open line goes on for who has left
+DOOR-9 test_door_line.py::test_a_greeting_of_another_version_is_refused
+DOOR-9 differs: test_door_line.py::test_a_greeting_of_another_version_is_told_who_is_older | one sentence for both cases
+DOOR-10 differs: test_door_line.py::test_a_program_one_version_of_the_tables_behind_is_served | only the same version is served
+DOOR-13 test_door_line.py::test_garbage_half_a_message_and_a_length_beyond_reason_cost_one_line_and_nothing_else
+DOOR-17 differs: test_door_rights.py::test_whether_a_change_was_saved_is_told_only_to_its_person | anybody is told
+DOOR-19 test_door_line.py::test_a_name_that_the_door_does_not_know_is_refused_and_the_line_goes_on
+DOOR-23 test_door_rights.py::test_what_belongs_to_another_person_is_refused_with_that_persons_id test_door_rights.py::test_the_door_itself_refuses_a_change_of_what_belongs_to_another_person
+DOOR-24 test_door_rights.py::test_the_account_says_who_calls_and_no_word_of_the_caller_does
+DOOR-25 test_door_rights.py::test_nobody_acts_under_a_name_of_the_core
+DOOR-27 test_door_rights.py::test_a_person_the_administrator_paused_changes_nothing_while_their_job_goes_on
+DOOR-28 test_door_rights.py::test_a_job_is_changed_by_its_own_runner_alone_and_only_in_what_is_the_runners
+DOOR-29 test_door_rights.py::test_a_job_is_changed_by_its_own_runner_alone_and_only_in_what_is_the_runners
+DOOR-31 test_door_line.py::test_the_door_answers_at_once | with time added for a loaded machine
+DOOR-32 test_door_line.py::test_garbage_half_a_message_and_a_length_beyond_reason_cost_one_line_and_nothing_else
+DOOR-36 test_door_line.py::test_a_line_of_the_panes_is_not_for_a_shell
+DOOR-41 differs: test_door_rights.py::test_a_job_stays_with_its_task | a signed record with another task is taken
+DOOR-42 differs: test_door_rights.py::test_a_record_of_a_job_brings_state_events_and_no_others | a job's record can speak as `ve`
+DOOR-14 not built: | `ref` comes with version 2 of the door; the Python door speaks version 1
+DOOR-15 not built: | `ref` comes with version 2 of the door
+DOOR-16 not built: | `ref` comes with version 2 of the door
+DOOR-20 not built: | version 1 has no request with the content or path of a file option, so nothing can be sent that names one
+DOOR-21 outside: | the hand-in folder exists only when the core has a Linux account of its own, which needs a second Linux user
+DOOR-22 not built: | `wait` comes with version 2 of the door
+DOOR-37 not built: | `ref` comes with version 2 of the door
+DOOR-39 not built: | `job.claim` and `merge.change` are for the time when the core is Rust and a part is still Python
+DOOR-40 not built: | a rule for the Rust door alone
+DOOR-13 test_door_cut.py::test_a_line_cut_anywhere_leaves_one_change_or_none_and_the_command_says_which
+DOOR-18 test_door_cut.py::test_a_line_cut_anywhere_leaves_one_change_or_none_and_the_command_says_which | cut at each end of a message and inside the last ones, not at each byte
+DOOR-33 test_door_cut.py::test_without_the_door_a_command_changes_nothing_by_itself
+DOOR-30 test_door_cut.py::test_many_slow_requests_of_one_person_leave_places_for_another | not the 16 of all persons together: that needs a third person at the same moment
+DOOR-38 test_door_cut.py::test_a_change_at_its_commit_is_called_lost_by_nobody
+DOOR-38 differs: test_door_cut.py::test_a_change_at_its_commit_is_not_known_yet | the door waits 5 s and then says `held` instead of null
+DOOR-11 test_door_worker.py::test_a_worker_is_refused_at_the_greeting_also_when_it_reaches_the_socket
+DOOR-11 differs: test_door_worker.py::test_a_worker_changes_nothing_over_a_line_that_was_handed_to_it | only the greeting is checked
+DOOR-12 test_door_worker.py::test_a_worker_reads_logs_and_ends_through_the_door_and_runs_no_other_command
+DOOR-26 test_door_worker.py::test_a_new_entry_of_the_merge_queue_is_the_last_one_or_none
+DOOR-34 test_door_worker.py::test_a_refusal_shows_no_password_and_no_folder_of_another_person
+DOOR-34 differs: test_door_worker.py::test_a_fault_of_the_database_is_told_without_its_text | the person reads the database's sentence, with the whole record in it
+DOOR-35 test_door_worker.py::test_what_a_refused_caller_said_is_in_no_log
+DOOR-35 differs: test_door_worker.py::test_refusals_are_logged_but_not_each_one | no refusal is logged

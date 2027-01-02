@@ -94,7 +94,8 @@ its own and no such question.
 
 ### The socket
 
-- **DOOR-1** The door SHALL serve only while it holds its lock, and a second one end with exit code 1 and the process number of the first.
+- **DOOR-1** The door SHALL serve only while it holds its lock, and a second one end with exit code 1 and the process number of the first
+  (differs from Python: it names the lock file, not the process).
   Seen by: start it twice: one serves, the other ends within 2 s, and the socket still answers.
 - **DOOR-2** A socket left by a dead process SHALL be replaced, and only under the lock.
   Seen by: kill the core and start it: it serves within 5 s; with a live one the socket file stays the same.
@@ -102,7 +103,8 @@ its own and no such question.
   Seen by: read the modes in both cases.
 - **DOOR-4** The client SHALL check that the socket's other end runs under the core's account before it sends anything.
   Seen by: let another account listen on a socket at that place: the command ends with 1, and the listener got no byte.
-- **DOOR-5** The door SHALL open only when config `store` and `door` are `on` and the tables have a version it accepts.
+- **DOOR-5** The door SHALL open only when config `store` and `door` are `on` and the tables have a version it accepts
+  (differs from Python: with `store` off and `door` on the service does not start at all).
   Seen by: switch the store off: the service runs, no socket is there, and the board says why.
 
 ### Greeting
@@ -114,7 +116,8 @@ its own and no such question.
   Seen by: connect from both and from `root`: the sentence, then the end of the line.
 - **DOOR-8** A person who is set to `left` SHALL lose every open line at their next request (differs from Python: an open line lives on).
   Seen by: keep a line open, set the person to `left`, ask: refused and closed.
-- **DOOR-9** A greeting with a version the door does not serve SHALL be refused with both versions and which side is older.
+- **DOOR-9** A greeting with a version the door does not serve SHALL be refused with both versions and which side is older
+  (differs from Python: one sentence for both cases, without a version).
   Seen by: greet with 1 and with 99: two sentences that differ in who has to be updated.
 - **DOOR-10** The door SHALL accept every version of the tables that STORE accepts for it, not only its own (differs from Python: it wants the same one).
   Seen by: greet with the version before the present one: served.
@@ -145,7 +148,8 @@ its own and no such question.
   Seen by: ask for another person's change id: null.
 - **DOOR-18** When a line breaks after a change was sent, the client SHALL ask with `saved` and never send the change again with another `ref`.
   Seen by: cut the line at each byte of the exchange: exactly one or no change, and the command's words fit which.
-- **DOOR-38** `saved` SHALL answer false only when the request can no longer commit, and null while it still may.
+- **DOOR-38** `saved` SHALL answer false only when the request can no longer commit, and null while it still may (differs from Python:
+  it waits 5 s and then answers with the error `held`).
   Seen by: hold the commit, cut the line, ask: null; let it go on and ask again: true.
 - **DOOR-39** While a part is still Python the door SHALL offer it `job.claim` (the job's record, slot and holds in one change, decided by the
   core), `merge.change` (queue and batches, for the holder of the merge lock only) and changes that only add texts, decisions and
@@ -183,10 +187,12 @@ its own and no such question.
 - **DOOR-29** A runner SHALL be able to change only its own job, and there only the fields in the table above and, once, by the `job.begin` of DOOR-28, its
   number, start time and boot.
   Seen by: send `cwd`, `person` and another job's id: three errors, both records as before.
-- **DOOR-41** A job stays with its task: a runner's change of `doc` that names another task, or sets `status`, SHALL be refused whole.
+- **DOOR-41** A job stays with its task: a runner's change of `doc` that names another task, or sets `status`, SHALL be refused whole
+  (differs from Python: a signed record with such a `doc` is taken).
   Seen by: send `doc` with another `task`, without it, and with `status`: three refusals, the record as before.
 - **DOOR-42** A runner SHALL be able to add only state events: of kind `state`, about its own job and that job's task, inside a signed record of the
-  job; the core writes them with the trust `ccbridge`.
+  job; the core writes them with the trust `ccbridge` (differs from Python: a signed record with an event of kind `answer`, or from `ve`, is stored with
+  that trust).
   Seen by: send signed records with an event of kind `answer`, one from another sender and one with an extra field: refused, no event stored.
 
 ### Load
@@ -237,7 +243,8 @@ its own and no such question.
 
 ## Security
 
-- **DOOR-34** Error texts SHALL hold no value of a password, key or login, no path of another person's home and no text of the database.
+- **DOOR-34** Error texts SHALL hold no value of a password, key or login, no path of another person's home and no text of the database
+  (differs from Python: a change that the database refuses brings the database's sentence, with the record in it).
   Seen by: provoke every error kind and search the texts.
 - **DOOR-35** The door SHALL log a refusal with person, name and reason, at most 10 a minute for one person, and never the arguments (differs from
   Python: refusals are not logged).

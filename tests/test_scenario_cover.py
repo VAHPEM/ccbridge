@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests/scenarios"))
 import cell  # noqa: E402
 
-COVERED = ("queue", "control")                          # a part that has scenario files needs its list too, without standing here
+COVERED = ("queue", "control", "store", "door")                   # a part that has scenario files needs its list too, without standing here
 FRAME = ("test_frame.py", "test_merge_gate.py")           # tests of the frame itself, no scenarios of a part
 REASONS = ("differs", "not built", "outside", "slow")
 DEFINES = re.compile(r"^- \*\*([A-Z]+-\d+)\*\* ", re.M)

@@ -45,6 +45,18 @@ In the room are a ccbridge home, a repository whose remote is a folder, a Postgr
 | `world.until(look, what, limit)` | waits for the thing itself; when the limit is over, the error tells the processes, `merge status` and the merge queue's logs |
 | `before=w.blind()`, `w.sure(PREFIX, TEST)` | a command that cannot look at any process; any prefix, after a look that it works in this room |
 
+`storekit.py` (part `store`) and `doorkit.py` (part `door`) have what only these parts need:
+
+| call | what it does |
+|---|---|
+| `storekit.held(w, sql)` | another client holds these rows until the block ends |
+| `storekit.at_once(w, *commands)`, `storekit.clients(w, *sql, role=)` | commands, or clients of the database, all at the same moment |
+| `storekit.record(w, job, signed=, **change)` | puts a runner's record into the spool, signed with this job's key or another's |
+| `doorkit.room(**config)` | a world whose commands go through the door |
+| `doorkit.second(w)`, `doorkit.is_now(w, "bo")` | a second person; the room's account is theirs (None: nobody's) until the block ends |
+| `doorkit.talk(w, *steps)` | a line of its own to the door, message by message (`door_line.py` lists the steps) |
+| `doorkit.relay(w, **plan)` | stands between the commands and the door: notes what goes through, or cuts the line at a byte |
+
 `panes.py` opens real panes with a stand-in in them, `merges.py` brings a task to the merge queue and
 holds its batch at the tests until `gate.answer(code)`. The answer belongs to the task's work, not to the batch's folder or number: the product may
 test a batch again for good reasons, and the repeat gets the same answer. `gate.runs()` counts the test runs, `merges.over(w)` says that none is left.
@@ -107,6 +119,8 @@ a source name of ccbridge (also in a text that is run, or put together from part
 | a restart (`w.reboot`) | a new room with its own boot identity and boot time, same files | run the boot's units: the scenario starts the service itself |
 | a second person (`w.person`) | another user number, home and repository | be another Linux account: what rests on that account's rights is `outside` |
 | the remote | a bare repository in a folder | ask for an account or a pull request |
+| another caller of the door (`doorkit.is_now`) | the list of people gives the room's account to another entry | be another Linux account |
+| `docker` (`storekit.docker`) | a script that answers as the scenario says | run a container: backups by Barman are `outside` |
 
 There is no systemd, Docker, graphics card or Temporal in the room.
 
@@ -130,6 +144,16 @@ Each on a copy of the tree with the named thing taken out; the same scenario hol
 | a pass is for one person | both checks of whose task it is | the other person's task took the slot |
 | Stop all against starts | the start lock in Stop all | a job began after Stop all was recorded |
 | recovery | the claim, the pass lock and the start's own check, store off | 2, 4 and 5 jobs instead of 2 each |
+| two changes of one record | the row lock | a change was lost |
+| a deadlock | the one order of the row locks | 26 deadlocks in 8 rounds |
+| leaving the store | the look for what works | `store off` went on beside a running job |
+| a freeze | the look at the marker | a rename was taken during the freeze |
+| a newer store | the look at its version | an older program migrated it, exit code 0 |
+| one door | the lock is shared instead of exclusive | the second service went on |
+| a cut line | the question `saved` | the change was there, the command said that nothing was changed |
+| what belongs to another person | the refusal in the door and in the database | the other person dropped an idea |
+| places at the door | the limit for one person | another person's read took 7.5 s |
+| the end of the merge queue | the look at the order | a new entry was the first |
 
 Two limits of this proof. The gap between a check and its record is short; in most of these copies it was widened by 0.5 to 0.7 s, and without that
 a missing lock can stay unseen in a run. With the store on, the race for holds was not seen red, also not

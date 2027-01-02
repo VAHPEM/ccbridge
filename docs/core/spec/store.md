@@ -186,7 +186,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: write the state `runing`: refused, the record is as before.
 - **STORE-57** The step that makes the store refuse unknown states SHALL first change each task in the old state `stopped` to `active` when it has a job, else to `new`.
   Seen by: take over a store with such a task: it can be continued and finished.
-- **STORE-10** A task SHALL have `ended` exactly when its state is `done` or `abandoned`, and a job exactly when its state is final.
+- **STORE-10** A task SHALL have `ended` exactly when its state is `done` or `abandoned`, and a job exactly when its state is final (differs from
+  Python: the database takes an end that does not fit the state).
   Seen by: list all records after a run of every command: no row breaks this; writing one that does is refused.
 - **STORE-11** The sum of a resource's holds SHALL never be larger than its capacity.
   Seen by: claim the last unit from 20 clients at once: one gets it, the others are refused.
@@ -196,7 +197,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: claim two jobs for one folder at the same moment: the second is refused.
 - **STORE-14** The store SHALL refuse every change and removal of texts, notes, decisions, messages and approvals.
   Seen by: with the core's own role change one: refused.
-- **STORE-15** Of an event only the closing SHALL be changeable, and only once.
+- **STORE-15** Of an event only the closing SHALL be changeable, and only once (differs from
+  Python: the database takes a second closing with another name).
   Seen by: change an event's text, or close it a second time with another name: both refused.
 - **STORE-16** The end of a task SHALL close its open questions, proposals and calls for a person in the same change.
   Seen by: ask two questions, finish the task: no open question is left, each names what closed it.
@@ -235,12 +237,14 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
 - **STORE-28** The intake SHALL look for files at least once a second while `factoryd` runs, and before every recovery of a job.
   Seen by: put a file there: taken within 2 s; kill a runner that has an unread end: the job is not called lost.
 - **STORE-29** A spool file SHALL be at most 3 MiB, and a runner cut what is longer with a mark and keep the whole in a file of the job (differs from
-  Python: a file may be as large as one message of 4 MiB carries, and what an end leaves out is kept nowhere else).
+  Python: a file may be as large as one message of 4 MiB carries, and an end that leaves something out does not say
+  where the whole is).
   Seen by: end a job with a result of 20 MiB: the job ends, its record says what was cut and where the whole is.
 
 ### Away, frozen, old
 
-- **STORE-30** While the server is away a command SHALL try for 5 s and then end with exit code 1 and a sentence that nothing was changed.
+- **STORE-30** While the server is away a command SHALL try for 5 s and then end with exit code 1 and a sentence that nothing was changed (differs from
+  Python: it says that the store is down and how to start it, not that nothing was changed).
   Seen by: stop the server and run `ccbridge task hold`: that, and after its return the task is as before.
 - **STORE-31** While the server is away runners SHALL go on and lose no record.
   Seen by: stop the server for ten minutes during five jobs: all five end with the right state after its return.
@@ -248,7 +252,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: set a brake, stop the server: no start passes the brake.
 - **STORE-33** A freeze SHALL begin only when no change is under way, and give up with exit code 1 after 30 s.
   Seen by: hold a change open: the freeze fails and nothing stays frozen.
-- **STORE-34** A freeze SHALL outlive the process that made it, and a marker that cannot be read count as frozen.
+- **STORE-34** A freeze SHALL outlive the process that made it, and a marker that cannot be read count as frozen (differs from
+  Python: the sentence does not say who froze).
   Seen by: kill the import, or damage the marker: changes are refused and the sentence names who froze, since when and the command that goes on.
 - **STORE-35** A version of the tables SHALL be reached by steps forward only, each one whole or not at all.
   Seen by: break step 7 in the middle: the version is 6 and every command works as before.
@@ -259,7 +264,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: migrate while a service holds its lines: its next change is right for the new version or refused.
 - **STORE-38** Import SHALL change no original file, and switch the store on only after all was read back and found equal.
   Seen by: compare the files' checksums before and after; change one row during the comparison: the store stays off.
-- **STORE-39** Import and off SHALL refuse to begin while a job, a merge batch or a background run works, or a file is there that nobody knows.
+- **STORE-39** Import and off SHALL refuse to begin while a job, a merge batch or a background run works, or a file is there that nobody knows
+  (differs from Python: the exit code is 1).
   Seen by: cause each: exit 2 with its name, nothing frozen.
 - **STORE-40** Leaving the store SHALL delete no file: what differs is moved aside under a name with the date.
   Seen by: leave after changes: every old file is found unchanged in the folder the command names.
@@ -272,7 +278,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: let no backup succeed for a month: one is still there and can be restored.
 - **STORE-43** A drill SHALL restore the newest backup beside the store, compare the number of rows per table, and raise a call for a person if it fails.
   Seen by: damage a backup: the drill ends with 1 and the call is there; the store itself never noticed.
-- **STORE-44** `ccbridge store check` SHALL end with 1 only for a failure (differs from Python: also for a mere warning).
+- **STORE-44** `ccbridge store check` SHALL end with 1 only for a failure (differs from Python: also for a mere
+  warning, and no backup at all is only a warning).
   Seen by: make a backup 27 h old: a line with WARN, exit 0; leave under 5 GB of room: FAIL, exit 1.
 - **STORE-45** After a restore to an older state the store SHALL refuse to write backups to the place of the newer ones until another place is named.
   Seen by: restore last week's state and run a backup: refused, the newer backups are whole.
@@ -329,7 +336,8 @@ QUEUE and RUN say when these steps happen; the store holds the rules.
   Seen by: copy the folder and use the copy: exit 1, the original store has no new row.
 - **STORE-53** The role for reading SHALL not see a job's spool key, nor the number and start time of its runner.
   Seen by: with that role select the three columns: refused.
-- **STORE-54** No role a running part uses SHALL be able to change the tables' structure or the rules in them.
+- **STORE-54** No role a running part uses SHALL be able to change the tables' structure or the rules in them
+  (differs from Python: the core's database role can take the owner's role and switch a rule off).
   Seen by: with each of them drop a rule: refused.
 
 A worker can not use any command that writes here, can not read the password files (RUN's box hides the folder), and can sign records only for its

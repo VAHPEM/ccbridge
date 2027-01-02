@@ -2,6 +2,7 @@
 """Door: what a worker reaches, the place in the merge queue, and what a refusal tells (docs/core/spec/door.md, "Greeting", "Who may do what", "Security")."""
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -163,8 +164,12 @@ def test_a_fault_of_the_database_is_told_without_its_text():
         assert "inner-7731" not in r.out + r.err, f"the person reads the text of the database: {r.err[:300]}"
 
 
+OTHER = "the panes are not known: refused: only bodil's terminal server says which panes bodil has"
+
+
 def logs(w):
-    return "\n".join(p.read_text(errors="replace") for p in w.path(world.STATE).rglob("*.log"))
+    """{file: its text}"""
+    return {p: p.read_text(errors="replace") for p in w.path(world.STATE).rglob("*.log")}
 
 
 @checks("DOOR-35")
@@ -177,17 +182,24 @@ def test_refusals_are_logged_but_not_each_one():
     lines = _hundred_refusals()
     assert lines, "no log says that somebody was refused"
     assert len(lines) <= 2 * 11, f"{len(lines)} lines for 100 refusals"         # a minute may end between them
+    bare = [ln for ln in lines if not set(re.findall("[a-z]{3,}", ln.lower())) - {"bodil", "task", "fly", "door", "refused"}]
+    assert not bare, f"a refusal without its reason: {bare[0]}"
 
 
 def _hundred_refusals():
-    """Somebody is refused 100 times -> the lines that the logs got by it, which do not say what was asked"""
+    """Somebody is refused 100 times -> the lines that the logs got by it: they name the person and the request. None says what was asked.
+    Other services of the room log too while the account is this person's, and may name the person: the terminal server does when it first comes to
+    the door just then. Such a line is always there (`OTHER`), and is no refusal of a request."""
     with doorkit.room() as w:
         doorkit.second(w, "bodil")
         with doorkit.is_now(w, "bodil"):
             was = logs(w)
+            w.write(world.STATE + "/another.log", OTHER + "\n")
             said = doorkit.talk(w, {"say": doorkit.greeting(w)}, *[{"say": {"command": "task.fly", "args": {"title": "mark-7731"}, "ref": f"r{n}"}} for n in range(100)])
             assert all("error" in a["got"] for a in said[1:])
             now = logs(w)
-        assert was in now or not was, "a log was cut meanwhile"
-        assert "mark-7731" not in now, "a log holds what the caller said"
-        return [ln for ln in now.splitlines() if "bodil" in ln and ln not in was.splitlines()]
+        assert all(now.get(p, "").startswith(old) for p, old in was.items()), "a log was cut meanwhile"
+        new = [ln for p, text in now.items() for ln in text[len(was.get(p, "")):].splitlines()]
+        assert OTHER in new, "the line of another service is not seen: the scenario looks at the wrong files"
+        assert not [ln for ln in new if "mark-7731" in ln], "a log holds what the caller said"
+        return [ln for ln in new if "bodil" in ln and "task.fly" in ln]

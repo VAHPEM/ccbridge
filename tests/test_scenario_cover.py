@@ -16,6 +16,7 @@ import cell  # noqa: E402
 COVERED = ("queue", "control", "store", "door")                   # a part that has scenario files needs its list too, without standing here
 FRAME = ("test_frame.py", "test_merge_gate.py")           # tests of the frame itself, no scenarios of a part
 REASONS = ("differs", "not built", "outside", "slow")
+COVERED += ("merge", "ledger")
 DEFINES = re.compile(r"^- \*\*([A-Z]+-\d+)\*\* ", re.M)
 NAME = re.compile(r"(test_\w+\.py)::(test_\w+)")
 SOURCE = re.compile(r"(?<!bin/)(?<!\.)\bccbridge(/[\w{%$*]|\.\w+\b(?! ))"        # a file or a module of the product in a text

@@ -126,7 +126,7 @@ def main(argv):
                 p1["status"] = "blocked"
                 why = "gate_awaiting_human"
             elif scenario == "blocked":         # the worker can do nothing more, and asks nothing
-                p1["status"] = "blocked"
+                p1.update(status="blocked", reason=os.environ.get("FAKE_BEACON_BLOCKED", p1.get("reason") or ""))
                 why = "gate_awaiting_human"
             elif scenario == "propose" and any(p["status"] == "proposed" for p in data["problems"]):
                 p1["status"] = "done"

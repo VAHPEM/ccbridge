@@ -1,0 +1,62 @@
+# The part `ledger`: docs/core/spec/ledger.md. "in beacon: " begins the text where the rule lives in the separate program (docs/core/SCENARIOS.md).
+LEDG-1 not built: | in beacon: that a change and its event are one whole; no command of ccbridge shows the events
+LEDG-2 test_ledger_problems.py::test_of_two_decisions_at_the_same_moment_one_holds | in beacon: 12 pairs of commands at once; the command shows the refusal with the new state
+LEDG-3 test_ledger_nodes.py::test_a_node_is_started_once_and_the_refusal_names_its_state test_ledger_nodes.py::test_of_many_starts_at_once_one_takes_effect | in beacon: the command shows the refusal with the state
+LEDG-4 not built: | no command or tool takes a call number in Python
+LEDG-5 test_ledger_problems.py::test_a_rejected_problem_keeps_its_id_and_its_words test_ledger_nodes.py::test_what_is_written_at_once_is_all_there_with_ids_of_its_own | in beacon: the ids; of a run or a question no scenario asks
+LEDG-6 not built: | in beacon: the actor of a worker's tool call; the room has no such tools
+LEDG-7 test_ledger_problems.py::test_an_answer_of_the_orchestrator_is_not_noted_as_the_persons | in beacon: the actor of the event; the scenario sees the task's decisions
+LEDG-8 not built: | Python has no dispatcher
+LEDG-9 test_ledger_problems.py::test_a_problem_needs_a_title_and_a_reason | by `ccbridge problem add`; the tool of the worker is beacon's
+LEDG-10 test_ledger_problems.py::test_a_rejected_problem_keeps_its_id_and_its_words | by `ccbridge problem add`; the tool of the worker is beacon's
+LEDG-11 test_ledger_problems.py::test_a_proposed_problem_waits_for_a_decision
+LEDG-12 not built: | in beacon: what closes a node; `ccbridge plan close` passes it on and the stand-in has no such rule
+LEDG-13 test_ledger_nodes.py::test_a_dead_end_needs_what_it_rests_on | in beacon: the command shows the refusal
+LEDG-14 not built: | in beacon: `set_status` of a worker; the room has no such tools
+LEDG-15 not built: | in beacon: which evidence is new; `ccbridge plan evidence` passes it on and the stand-in has no such rule
+LEDG-16 not built: | in beacon: what its tools allow; ccbridge has no command that changes or removes evidence
+LEDG-17 differs: test_ledger_nodes.py::test_evidence_that_is_too_large_is_refused | the command takes 2 MiB and passes them on
+LEDG-18 not built: | in beacon: `ledger_view` names the next node; the room has no such tools
+LEDG-19 not built: | in beacon: `ledger_view` and `problem_note`; the room has no such tools
+LEDG-20 test_ledger_checks.py::test_a_candidate_is_kept_when_its_check_is_killed test_ledger_checks.py::test_the_check_decides_and_not_the_words_of_the_one_who_proposes | in beacon: that it is stored first; the command shows the candidate and the result
+LEDG-21 differs: test_ledger_checks.py::test_a_view_says_that_a_check_runs | `ccbridge task show` says only that it is pending
+LEDG-22 not built: | in beacon: which candidate and check a result counts for; ccbridge passes each proposal on
+LEDG-23 not built: | nothing in Python runs a cut-off check again after a start
+LEDG-24 not built: | in beacon: one check per problem; ccbridge itself starts one for each proposal
+LEDG-25 test_ledger_checks.py::test_a_check_that_takes_too_long_is_ended_with_its_children_and_is_no_pass | the end that ccbridge sets by its own limit; the mark `tool` is not built
+LEDG-26 differs: test_ledger_checks.py::test_a_check_whose_program_is_missing_is_no_red_check | the filter that fits no test is not shown
+LEDG-27 test_ledger_checks.py::test_a_check_cannot_read_the_settings_or_another_task
+LEDG-27 differs: test_ledger_checks.py::test_a_check_does_not_get_the_tokens_of_the_caller | GITHUB_TOKEN of the caller reaches the check
+LEDG-28 test_ledger_problems.py::test_a_check_that_passes_before_any_work_is_refused
+LEDG-29 test_ledger_answers.py::test_a_check_that_a_worker_asks_for_counts_when_the_orchestrator_takes_it test_ledger_rights.py::test_a_worker_decides_nothing | by a question and by the commands; the worker's tools are beacon's
+LEDG-30 test_ledger_tree.py::test_what_was_accepted_by_hand_keeps_its_reason_and_its_red_check
+LEDG-30 differs: test_ledger_tree.py::test_the_checks_and_the_next_review_show_what_was_accepted_by_hand | `ccbridge verify-all` shows the red check and not that somebody accepted it
+LEDG-31 test_ledger_tree.py::test_a_done_problem_that_broke_stays_done_and_keeps_the_work_out_of_main
+LEDG-32 test_ledger_tree.py::test_a_done_problem_that_broke_stays_done_and_keeps_the_work_out_of_main
+LEDG-33 test_ledger_answers.py::test_an_answer_is_taken_once_and_the_next_session_works_with_it | four answers at once
+LEDG-33 differs: test_ledger_answers.py::test_the_refusal_of_a_second_answer_tells_who_gave_the_first_and_when | it says only that the question is not open
+LEDG-34 test_ledger_answers.py::test_an_answer_is_taken_once_and_the_next_session_works_with_it | in beacon: the next session has the answer; that it comes at a stop, and only once, is not shown
+LEDG-35 slow: | in beacon: 30 days of a clock that no setting moves
+LEDG-36 not built: | in beacon: `need_permission` is a tool of the worker; the room has no such tools
+LEDG-37 not built: | in beacon: which question only the person may answer; `ccbridge answer` passes every answer on
+LEDG-38 not built: | in beacon: the gate; the stand-in ends when the scenario says so
+LEDG-39 not built: | in beacon: the gate; the stand-in ends when the scenario says so
+LEDG-40 test_ledger_blocked.py::test_a_task_with_only_blocked_problems_starts_no_job_and_says_how_to_go_on | one blocked problem
+LEDG-40 differs: test_ledger_blocked.py::test_who_continues_a_task_with_only_blocked_problems_reads_why_they_are_blocked | Python names the number and the title, not the reason
+LEDG-41 not built: | in beacon: what the gate counts as progress
+LEDG-42 not built: | in beacon: `mark_waiting` and the gate
+LEDG-43 not built: | in beacon: the change to a new session
+LEDG-44 not built: | in beacon: what the gate does without the ledger
+LEDG-45 not built: | in beacon: its tools and hooks at the start of a session; the room has none
+LEDG-46 test_ledger_reading.py::test_a_long_output_is_cut_and_kept_whole_with_the_exit_code
+LEDG-47 test_ledger_reading.py::test_a_huge_output_keeps_its_beginning_and_its_end test_ledger_reading.py::test_a_job_keeps_its_newest_fifty_outputs
+LEDG-48 test_ledger_reading.py::test_find_is_refused_for_untrusted_work_before_it_asks_a_model | work with lab machines is not shown: the room has no lab server
+LEDG-49 not built: | in beacon: a tool call of an ended job; the room has no such tools
+LEDG-50 not built: | Python has one side only, so a run names none
+LEDG-51 not built: | in beacon: what it asks a model; the stand-in asks none
+LEDG-52 not built: | in beacon: what its tools reach; the files and sockets that a worker reaches are checked in the part `merge` (MERGE-35, MERGE-36)
+LEDG-53 test_ledger_rights.py::test_a_worker_decides_nothing | by the commands; the calls of the door are in the part `door`
+LEDG-54 differs: test_ledger_answers.py::test_the_words_of_a_worker_are_shown_as_a_quote_without_control_characters | `ccbridge questions` prints terminal codes and a forged line as they are
+LEDG-55 not built: | in beacon: the guard before a tool; the room has no hooks
+LEDG-56 not built: | in beacon: the guard before a tool; the room has no hooks
+LEDG-57 test_ledger_rights.py::test_another_person_changes_nothing_in_a_ledger | changing; who reads what by its id is in the part `door`

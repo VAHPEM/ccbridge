@@ -1,0 +1,65 @@
+# The part `merge` (docs/core/spec/merge.md): which scenario shows each requirement, or why none does. Form: docs/core/SCENARIOS.md
+MERGE-1 test_merge_moves.py::test_main_moves_during_the_tests_and_the_batch_is_tested_again_on_it test_merge_moves.py::test_a_worktree_that_changes_after_its_last_check_is_tested_again_before_it_lands
+MERGE-2 test_merge_moves.py::test_main_moves_during_the_tests_and_the_batch_is_tested_again_on_it
+MERGE-4 test_merge_moves.py::test_the_worker_is_killed_and_the_work_lands_once
+MERGE-6 test_merge_faults.py::test_a_red_test_names_its_task_and_the_others_land
+MERGE-7 test_merge_faults.py::test_a_red_test_names_its_task_and_the_others_land test_merge_faults.py::test_two_tasks_that_change_one_line_the_first_lands_the_later_has_a_conflict test_merge_faults.py::test_a_refused_task_keeps_its_work_and_the_others_land
+MERGE-9 test_merge_faults.py::test_two_tasks_that_change_one_line_the_first_lands_the_later_has_a_conflict
+MERGE-12 test_merge_moves.py::test_the_worker_is_killed_and_the_work_lands_once
+MERGE-23 test_merge_entry.py::test_a_sure_conflict_with_main_refuses_the_entry_with_the_files_and_changes_nothing
+MERGE-26 test_merge_entry.py::test_a_task_is_queued_once_and_not_while_its_job_runs
+MERGE-22 test_merge_entry.py::test_a_check_that_a_later_edit_breaks_refuses_the_entry_and_is_named
+MERGE-24 test_merge_entry.py::test_a_check_that_writes_into_the_tree_refuses_the_entry_with_the_file
+MERGE-18 test_merge_review.py::test_a_damaged_report_is_never_no_findings
+MERGE-16 test_merge_review.py::test_only_a_fault_that_shows_becomes_a_problem_and_a_crash_stays_undecided
+MERGE-17 test_merge_review.py::test_an_apply_that_is_killed_and_repeated_gives_each_finding_one_fate
+MERGE-54 test_merge_review.py::test_only_a_fault_that_shows_becomes_a_problem_and_a_crash_stays_undecided test_merge_rule_findings.py::test_a_finding_without_a_fate_keeps_the_rule_from_merging test_merge_rule_findings.py::test_a_clean_later_review_settles_no_finding_of_an_earlier_one
+MERGE-25 test_merge_order.py::test_the_higher_priority_goes_first_and_equal_ones_keep_their_order test_merge_order.py::test_a_batch_whose_worker_was_killed_is_taken_before_a_higher_one
+MERGE-27 test_merge_rule_reasons.py::test_a_task_for_which_all_holds_is_merged_by_rule test_merge_rule_reasons.py::test_the_settings_of_the_repository_and_a_hold_keep_the_rule_from_merging test_merge_rule_reasons.py::test_a_check_that_is_red_now_keeps_the_rule_from_merging test_merge_rule_reasons.py::test_work_that_changed_after_its_review_is_not_merged_by_rule test_merge_rule_reasons.py::test_a_command_by_hand_during_the_tests_takes_the_merge_from_the_rule test_merge_rule_findings.py::test_a_finding_without_a_fate_keeps_the_rule_from_merging test_merge_rule_work.py::test_untrusted_work_is_not_merged_by_rule test_merge_rule_work.py::test_work_that_changes_nothing_is_not_merged_by_rule test_merge_rule_work.py::test_a_problem_that_a_person_accepted_is_not_merged_by_rule test_merge_rule_work.py::test_a_check_that_was_allowed_to_pass_before_the_work_is_not_merged_by_rule test_merge_rule_ending.py::test_work_that_is_not_settled_is_not_merged_by_rule test_merge_rule_ending.py::test_a_candidate_that_nobody_judged_is_not_merged_by_rule test_merge_rule_ending.py::test_work_whose_job_was_stopped_is_not_merged_by_rule test_merge_rule_work.py::test_a_kind_of_task_that_no_rule_merges test_merge_rule_work.py::test_a_task_of_the_short_path_is_not_merged_by_rule test_merge_rule_findings.py::test_a_clean_later_review_settles_no_finding_of_an_earlier_one | not shown: a lab task (this room names no lab), a request, a token audit
+MERGE-43 differs: test_merge_persons.py::test_each_batch_has_the_work_of_one_person_and_runs_as_that_person | a batch mixes the persons, and its tests run under the account of whoever started the merge worker
+MERGE-13 test_merge_rounds.py::test_one_tree_gets_one_review_however_often_it_is_looked_at
+MERGE-19 test_merge_rounds.py::test_only_own_work_since_the_last_review_counts_for_the_next
+MERGE-21 test_merge_rounds.py::test_a_skip_needs_a_reason_and_holds_for_its_tree_only
+MERGE-14 test_merge_reviewer.py::test_a_reviewer_has_a_folder_of_its_own_and_cannot_change_the_task
+MERGE-14 differs: test_merge_reviewer.py::test_what_is_reviewed_stays_as_it_was_when_the_review_began | the review's worktree stands on main's commit without the task's uncommitted work; the reviewer reads the task's live folder
+MERGE-15 differs: test_merge_reviewer.py::test_an_abandoned_review_counts_as_none_and_a_new_one_starts | after an abandoned review the rule starts no new one for the same tree, and the merge waits for a review
+MERGE-42 differs: test_merge_reviewer.py::test_every_reviewer_breaks_and_after_two_reviews_the_pane_is_woken | a review that ends without its files stays open and waits for a person; no second one is made
+MERGE-20 test_merge_rounds.py::test_three_rounds_are_made_and_the_clean_result_of_the_third_merges test_merge_rounds.py::test_after_the_last_round_the_person_is_asked_once_and_no_review_starts
+MERGE-8 test_merge_commit.py::test_a_test_that_is_red_in_the_suite_and_green_alone_is_tried_once_more
+MERGE-8 differs: test_merge_commit.py::test_the_result_names_the_test_that_failed_only_sometimes | the queue counts such a test, the result of the task does not name it
+MERGE-10 test_merge_commit.py::test_the_author_of_each_commit_is_the_person_of_its_task
+MERGE-10 differs: test_merge_commit.py::test_no_other_identity_is_in_a_commit | the committer is the identity of the settings; two persons are in MERGE-43
+MERGE-11 test_merge_commit.py::test_what_the_core_put_into_the_worktree_never_reaches_a_commit
+MERGE-11 differs: test_merge_commit.py::test_keys_and_state_never_reach_a_commit | a key, `.env` or state folder that .gitignore does not name is committed and lands
+MERGE-41 differs: test_merge_commit.py::test_a_worktree_with_something_that_did_not_land_is_kept_and_named | ignored files are deleted with the worktree after landing
+MERGE-3 test_merge_worker.py::test_many_start_at_once_and_one_works | two languages at once are not shown: only one exists
+MERGE-5 test_merge_worker.py::test_a_worker_that_was_replaced_writes_nothing_more
+MERGE-40 test_merge_worker.py::test_two_clones_with_other_folder_names_share_one_queue
+MERGE-44 test_merge_approval.py::test_a_risk_file_waits_for_the_click_and_a_later_commit_waits_again test_merge_approval.py::test_work_that_a_rule_queued_waits_for_the_click_too | the click itself, in the administrator's window, is the part `door`: here its row is written
+MERGE-45 test_merge_lookup.py::test_approvals_switched_on_during_the_tests_take_the_risky_entry_out
+MERGE-46 test_merge_lookup.py::test_with_only_the_approvals_unreadable_the_entry_waits test_merge_lookup.py::test_what_cannot_be_looked_up_is_no_approval test_merge_lookup.py::test_a_change_that_cannot_be_read_is_refused
+MERGE-47 test_merge_approval.py::test_an_entry_that_waits_for_the_click_holds_up_no_other
+MERGE-48 test_merge_approval.py::test_an_edit_is_not_carried_to_a_file_that_main_moved_onto_a_risk_path
+MERGE-49 test_merge_approval.py::test_a_finish_without_the_queue_refuses_what_waits_for_a_click
+MERGE-28 test_merge_rule_look.py::test_what_the_rule_cannot_read_keeps_it_from_merging test_merge_rule_look.py::test_decisions_that_cannot_be_read_keep_the_rule_from_merging
+MERGE-29 test_merge_rule_look.py::test_a_hold_during_the_tests_refuses_the_rules_entry_and_the_others_land
+MERGE-31 test_merge_rule_look.py::test_by_hand_a_risk_path_may_land_and_an_open_problem_may_not
+MERGE-30 differs: test_merge_beside.py::test_a_problem_rejected_while_main_moves_waits_or_takes_the_task_out | a problem is reopened with exit 0 while main moves, and the work lands all the same
+MERGE-33 test_merge_blocked.py::test_work_with_only_blocked_problems_gets_no_job_until_one_is_reopened
+MERGE-33 differs: test_merge_blocked.py::test_who_continues_work_with_only_blocked_problems_reads_why_they_are_blocked | Python names the number and the title, not the reason
+MERGE-34 test_merge_steps.py::test_red_work_goes_back_to_its_worker_with_the_names_and_the_output_once test_merge_steps.py::test_a_conflict_goes_back_to_its_worker_with_the_files
+MERGE-52 test_merge_waiting.py::test_no_rule_touches_work_that_waits_for_somebody | not shown: a request, a lost race, `held`, an `error` at the start, a stall, and that its owner is woken only once
+MERGE-53 test_merge_red_main.py::test_with_a_green_main_the_bad_task_has_failed
+MERGE-53 differs: test_merge_red_main.py::test_when_main_is_red_by_itself_the_good_task_keeps_its_place | a batch of one is `failed` without a look at main
+MERGE-32 test_merge_step_killed.py::test_whoever_starts_a_review_is_killed_and_no_review_is_made_or_started_twice
+MERGE-32 differs: test_merge_step_killed.py::test_a_review_whose_start_was_cut_off_is_started_by_a_later_look | a review whose starter was killed between making and starting it is never started
+MERGE-50 test_merge_outside.py::test_outside_the_box_runs_only_what_is_merged_with_mains_own_list test_merge_outside.py::test_a_commit_that_was_taken_off_main_is_not_run
+MERGE-51 test_merge_outside.py::test_red_outside_the_box_changes_nothing_on_main_and_holds_up_no_merge test_merge_outside.py::test_a_run_outside_the_box_that_dies_is_tried_three_times_at_most_and_shown | a run that died names no tests: none of them gave a result
+MERGE-35 test_merge_rights.py::test_no_worker_can_queue_merge_skip_or_apply_a_review_or_touch_the_checks_record | with the store, and so in the box, also a write to the file itself
+MERGE-35 differs: test_merge_rights.py::test_without_the_store_no_worker_can_write_the_checks_record | without the store there is no box, and the write succeeds; tried by hand: work with a red check then lands
+MERGE-36 test_merge_secrets.py::test_checks_demonstrations_and_tests_read_no_key_and_reach_no_door
+MERGE-36 differs: test_merge_secrets.py::test_checks_demonstrations_and_tests_have_no_password_in_their_environment | `GITHUB_TOKEN` and `PGPASSWORD` of whoever starts them are seen by checks, demonstrations and tests
+MERGE-36 differs: test_merge_secrets.py::test_a_repository_without_the_store_has_its_tests_in_the_box_too | without the store and config `box` they run without the box and read the person's keys
+MERGE-39 test_merge_rights.py::test_merges_leave_the_remote_as_it_was
+MERGE-37 test_merge_own_rules.py::test_a_change_of_the_repositorys_rules_does_not_judge_itself | shown with WORKFLOW.md: its suite, and that a change of it needs a review; limits are not shown
+MERGE-38 test_merge_own_rules.py::test_a_second_persons_work_lands_only_with_the_approval test_merge_own_rules.py::test_work_in_a_private_repository_of_another_person_is_refused

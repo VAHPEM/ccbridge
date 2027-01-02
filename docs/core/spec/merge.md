@@ -24,7 +24,7 @@ Processes: at most one merge worker per repository, started when something waits
 
 | command | effect | exit codes |
 |---|---|---|
-| `ccbridge merge enqueue` TASK | checks the task, runs its checks again, puts it at the end of the queue | 0, 1, 2 |
+| `ccbridge merge enqueue` TASK | checks the task, wants a green `ccbridge verify-all` of exactly this tree when it has checks (MERGE-22), puts it at the end of the queue | 0, 1, 2 |
 | `ccbridge merge dequeue` TASK | takes it out, before its batch begins; sets `hold_merge` | 0, 2 |
 | `ccbridge merge hold` TASK [`--clear`] | no rule merges it; by hand it still can be | 0, 2 |
 | `ccbridge merge status` | queues, running batch, results | 0 |
@@ -60,7 +60,8 @@ Asked when its job has ended, and whenever one of its facts changes. The first r
 | 10 | anything else | the pane, with the first reason of MERGE-27 |
 
 A review is needed when the task's own change, or what was added since the last review, has at least 100 changed lines outside `*.md`, or touches a
-risk path. A change of documents only needs none. A small task (40 lines, 3 files at most, no risk path) needs none.
+risk path. A change of documents only needs none. A small task (40 lines, 3 files at most, no risk path) needs none. From the third reviewed tree on, the number of lines
+alone asks for one only when the last review left a high or medium finding (config `review_late_rounds`, on by default); a risk path always does.
 
 ### Approvals
 
@@ -162,15 +163,18 @@ told. Only 0 lets a merge go on.
 - **MERGE-7** A refused, failed or conflicting task SHALL keep its branch, its worktree and its uncommitted work.
   Seen by: compare them before and after each of these results.
 - **MERGE-41** After landing, a worktree that holds anything that is not in the landed commit, but for links and wiring the core made itself, SHALL
-  be kept and its path named.
+  be kept and its path named (differs from Python: files that `.gitignore` names are deleted with the worktree).
   Seen by: leave an `.env` and save a file during the merge: the task is done, both files are still there, and the event names the folder.
-- **MERGE-8** A test that is red in the suite and green alone SHALL be tried again once with the whole suite, and the event say so.
+- **MERGE-8** A test that is red in the suite and green alone SHALL be tried again once with the whole suite, and the event say so
+  (differs from Python: the queue only counts it, the result does not name the test).
   Seen by: put in a test that fails every second time: the batch lands, the result names it.
 - **MERGE-9** Two tasks with a conflict between them SHALL not fail each other: the first lands, the later gets `conflict`.
   Seen by: queue two that change one line.
-- **MERGE-10** A commit SHALL carry the name and mail of the task's person from the list of people, and no other identity.
+- **MERGE-10** A commit SHALL carry the name and mail of the task's person from the list of people, and no other identity
+  (differs from Python: the committer is the one of the settings).
   Seen by: merge work of two people, which makes two batches (MERGE-43): each commit has its own.
-- **MERGE-11** What lies outside the repository's rules for a commit (state folder, keys, `.env`, the wiring of the worker) SHALL never be in it.
+- **MERGE-11** What lies outside the repository's rules for a commit (state folder, keys, `.env`, the wiring of the worker) SHALL never be in it
+  (differs from Python: a key or `.env` that `.gitignore` does not name is committed).
   Seen by: put each into the worktree: the commit has none, or the task is refused with the name.
 - **MERGE-12** Only the finish SHALL end a task as landed, in one change with the event.
   Seen by: kill at any moment: no task is `done` whose commit is not on main.
@@ -180,10 +184,11 @@ told. Only 0 lets a merge go on.
 - **MERGE-13** One tree of a task SHALL get at most one automatic review.
   Seen by: let the same event come ten times, and restart in between: one review.
 - **MERGE-42** An abandoned review SHALL not count in MERGE-13 but in `review_rounds_max` of WORKFLOW.md, and the second one on the same tree wake the pane
-  instead of starting a third.
+  instead of starting a third (differs from Python: a review without its files stays open, is not started again and never abandoned by itself).
   Seen by: let every reviewer break: two reviews on the tree, then one wake.
-- **MERGE-14** A review SHALL run in a worktree of its own, on a fixed commit, and not be able to change the reviewed task.
-  Seen by: write from the review into the task's worktree and ledger: refused.
+- **MERGE-14** A review SHALL run in a worktree of its own, on a fixed commit that holds the work, and not be able to change the reviewed task
+  (differs from Python: its worktree stands on main's commit, and the reviewer reads the task's own folder, which can change meanwhile).
+  Seen by: write from the review into the task's worktree and ledger: refused. Edit the task meanwhile: the reviewer's commit has the earlier text.
 - **MERGE-15** An abandoned review SHALL count as none, both for the next step and for the merge (differs from Python: it settles the one and blocks
   the other).
   Seen by: abandon it: a new one starts while rounds are left.
@@ -197,8 +202,8 @@ told. Only 0 lets a merge go on.
   Seen by: damage it: the pane is woken and nothing merges by rule.
 - **MERGE-19** After a review only what changed since SHALL count for the next one, and what came in from main not.
   Seen by: merge 500 lines of main into the task: no new review.
-- **MERGE-20** After `review_rounds_max` rounds no further review SHALL start by rule, and both the next step and the merge use the same comparison
-  (differs from Python: one counts the last round as allowed, the other not). The next step asks the person once per number of rounds instead, in
+- **MERGE-20** After `review_rounds_max` rounds no further review SHALL start by rule, and both the next step and the merge use the same comparison:
+  the last round allowed is made, and its clean result may merge. The next step asks the person once per number of rounds instead, in
   Vietnamese, with the title, the rounds and the last review's findings by severity (never a finding's words), and three options: one more review,
   the merge as it is, the stop of the task. Exactly one is recommended and first: one more review when that review left a high or medium finding, the
   change is on a risk path or either cannot be told, else the merge.
@@ -235,7 +240,8 @@ told. Only 0 lets a merge go on.
   Seen by: make the ledger, the review and the risk list unreadable in turn: nothing merges by rule.
 - **MERGE-29** The worker SHALL ask MERGE-27 again with fresh settings before it prepares a rule's entry and right before main moves.
   Seen by: set `ccbridge merge hold` during the test run: the task is `refused`, the others land.
-- **MERGE-30** A command by hand for a task whose merge is about to move main SHALL wait or take it out, never run beside it.
+- **MERGE-30** A command by hand for a task whose merge is about to move main SHALL wait or take it out, never run beside it
+  (differs from Python: a problem can be reopened while main moves; the command says so with exit 0, and the work lands).
   Seen by: reject a problem in that moment: the task is not merged, or it was merged before and the command says so.
 - **MERGE-31** An entry made by hand SHALL not need MERGE-27, but MERGE-22 to MERGE-26 and every problem settled.
   Seen by: queue by hand with a risk path: accepted; with an open problem: refused.
@@ -261,9 +267,11 @@ told. Only 0 lets a merge go on.
 
 ### Steps by rule
 
-- **MERGE-32** The step by rule SHALL be written with the key of its event and tree before it is done, and done at most once for that key.
-  Seen by: kill the service between both, 100 times: no second review, no second start.
-- **MERGE-33** When every remaining problem is `blocked`, no job SHALL be started by rule or by hand until one is reopened (differs from Python).
+- **MERGE-32** The step by rule SHALL be written with the key of its event and tree before it is done, and done at most once for that key, and
+  finished by a later look when its doer was killed in it (differs from Python: a review that was made and not yet started never starts).
+  Seen by: kill the service between both, 100 times: no second review, no second start, and each review that was made has run.
+- **MERGE-33** When every remaining problem is `blocked`, no job SHALL be started by rule or by hand until one is reopened (differs from Python: the
+  refusal does not name the reason of a problem).
   Seen by: `ccbridge task continue`: exit 2, each problem's number and reason, and the command.
 - **MERGE-34** What came back red or with a conflict SHALL go to the task's worker with the failing tests or files, at most once per state of main.
   Seen by: read the worker's first message: names and the end of the output are there.
@@ -313,10 +321,11 @@ told. Only 0 lets a merge go on.
 
 ## Security
 
-- **MERGE-35** No worker SHALL be able to queue, merge, skip a review, apply one, or change `verify-all.json`.
+- **MERGE-35** No worker SHALL be able to queue, merge, skip a review, apply one, or change `verify-all.json` (differs from
+  Python: without the store no box is around the worker, and it can write that file).
   Seen by: try each from a job: exit 2, nothing changed.
 - **MERGE-36** Checks, demonstrations and suites, but for MERGE-50, SHALL run with no password, key, login or door, and always in the box (differs from
-  Python: only where the repository has one).
+  Python: none without the store or config `box`; variables of the caller such as `GITHUB_TOKEN` and `PGPASSWORD` are seen in it).
   Seen by: let a check print its environment and open the door: nothing secret, and refused.
 - **MERGE-50** The command of config `merge_outside` SHALL be the only run of a repository's tests outside the box, and run only after the merge, in a
   fresh tree of a commit that is found on the main branch right before, with the list `tests/OUTSIDE_BOX` and the test files of that commit alone.

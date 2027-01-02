@@ -237,15 +237,18 @@ writes them: dropped.
 - **LEDG-25** A check SHALL be ended with all its child processes after the run's `verify_timeout`, and the problem be marked `tool`, not failed (differs from
   Python: time over counted as failed).
   Seen by: a check that starts a sleeping child: both are gone after the time, the candidate stays, the orchestrator is told.
-- **LEDG-26** A check whose program is missing, or whose test run selected no test, SHALL be marked `tool` and never count as passed or failed.
+- **LEDG-26** A check whose program is missing, or whose test run selected no test, SHALL be marked `tool` and never count as passed or failed (differs from
+  Python: a program that is missing counts as a red check).
   Seen by: name a program that does not exist, then a test filter that fits nothing: twice `tool`.
-- **LEDG-27** A check SHALL run with the box, the limits and the withheld variables of the task's worker.
+- **LEDG-27** A check SHALL run with the box, the limits and the withheld variables of the task's worker (differs from Python:
+  `GITHUB_TOKEN` of the caller reaches it).
   Seen by: a check that prints its environment and looks for the state folder: no secret, no folder.
 - **LEDG-28** A check that passes before any work SHALL be refused when it is set, unless the caller allows it by name.
   Seen by: add a problem with the check `true`: refused; with `--allow-passing`: taken and marked.
 - **LEDG-29** A worker SHALL have no way to set, change or skip a check.
   Seen by: send a `need_info` with `CHECK: true`: the check is the old one until `ccbridge problem set-verify` takes the proposal.
-- **LEDG-30** A problem decided by hand SHALL keep who decided, the reason, and that its check did not pass.
+- **LEDG-30** A problem decided by hand SHALL keep who decided, the reason, and that its check did not pass (differs from Python:
+  `ccbridge verify-all` and the next review do not say that it was accepted by hand).
   Seen by: accept a failed candidate: `ccbridge verify-all` and the next review show it as accepted by hand.
 - **LEDG-31** A change of files after a problem was done SHALL not close or open anything, but the checks of all done problems run again before the merge.
   Seen by: break a done problem, then ask for the merge: `ccbridge verify-all` names the problem, and MERGE refuses.
@@ -254,7 +257,7 @@ writes them: dropped.
 
 ### Questions
 
-- **LEDG-33** An answer SHALL be taken only for an open question, once.
+- **LEDG-33** An answer SHALL be taken only for an open question, once (differs from Python: the refusal names neither giver nor time).
   Seen by: answer twice: the second is refused with the first answer's time and giver.
 - **LEDG-34** An answer SHALL reach the worker at its next stop or at the start of its next session, whichever is first, and then not again.
   Seen by: answer while it works: the text appears once in the worker's next message from the gate.
@@ -272,7 +275,7 @@ writes them: dropped.
 - **LEDG-39** A session with only blocked, asked, proposed or waiting problems SHALL be let go.
   Seen by: block every problem: the first wish to stop ends the session.
 - **LEDG-40** When every open problem is `blocked`, a wish to continue the task SHALL start no job and name each problem, its reason and
-  `ccbridge reopen` (differs from Python: a job started, ended at once, and the digest said that all was settled).
+  `ccbridge reopen` (differs from Python: the reason is not named).
   Seen by: block the last two, run `ccbridge task continue`: exit code 2, both ids and the command, no new job.
 - **LEDG-41** Progress SHALL be a new piece of evidence, a new node or a changed status, never a text of the worker.
   Seen by: a worker that only writes messages: after `k_stall` stops the session ends with "no progress".
@@ -348,7 +351,8 @@ writes them: dropped.
 - **LEDG-53** Answering, verifying, accepting, rejecting, reopening, setting a check and changing settings SHALL be refused inside a worker, whatever program
   asks.
   Seen by: run each such command and each such call of the door from a worker's process and from a child of it: exit code 2, no event.
-- **LEDG-54** A text of a worker that is shown to an orchestrator, the person or an agent node SHALL be marked as quoted and lose its control characters.
+- **LEDG-54** A text of a worker that is shown to an orchestrator, the person or an agent node SHALL be marked as quoted and lose its control characters
+  (differs from Python: `ccbridge questions` prints them as they came).
   Seen by: put a terminal code and a forged line of the core into a title: it is printed as plain text inside a quote.
 - **LEDG-55** A call that the guard before a tool can not judge SHALL be refused.
   Seen by: a write whose target is computed at run time, next to a protected name: refused with one sentence.

@@ -30,7 +30,7 @@ def test_no_start_passes_a_stop_and_none_is_missed(store):
             assert stop.code == 0, stop
             assert set(w.jobs()) == jobs, "a job began after Stop all was recorded"
             names = [*w.tasks(), *w.jobs()]
-            world.until(lambda names=names: not [p for p in w.cell.ps() if any(n in " ".join(p["argv"]) for n in names)],
+            world.until(lambda names=names: not [p for p in w.cell.ps() if any(n in w.said(p) for n in names)],
                         "every process of the stopped jobs is gone", 30)           # CTRL-2's time
             assert not store or not w.live(), "a stopped job has no end in its record"       # as files, one hit before its runner began stays `starting`
             assert {s.code for s in after} <= {0, 2}, after

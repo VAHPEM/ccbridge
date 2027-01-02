@@ -273,7 +273,7 @@ class World:
             return "\n".join(r["line"] for r in reversed(self.sql("SELECT at || ' ' || text AS line FROM events WHERE kind = 'merge' ORDER BY id DESC LIMIT 15", TELL_S)))
 
         def processes():
-            rows = [(p, " ".join(p["argv"])) for p in self._others()]
+            rows = [(p, self.said(p)) for p in self._others()]
             return "\n".join(f"{p['pid']} (of {p['parent']}) {' '.join(said.split())[:160]}" for p, said in rows if "postgres" not in said)
 
         def status():
@@ -345,9 +345,17 @@ class World:
         for t in tasks:
             until(lambda t=t: all(j["ended"] for j in self.jobs_of(t)) and self.jobs_of(t), f"the job of {t} has ended")
 
+    def said(self, process):
+        """The command line of a process, to compare with words. The path of the tree under test is `<tree>` in it: the suite also runs in a folder of the
+        merge queue, whose path holds words that scenarios look for, and nearly every process here has that path in its command line."""
+        line = " ".join(process["argv"])
+        for path in sorted({self.tree, os.path.realpath(self.tree), cell.TREE, os.path.realpath(cell.TREE)}, key=len, reverse=True):
+            line = line.replace(path, "<tree>")
+        return line
+
     def processes(self, *words):
-        """The live processes of the room whose command line has all these words in it."""
-        return [p for p in self.cell.ps() if all(w in " ".join(p["argv"]) for w in words)]
+        """The live processes of the room whose command line has all these words in it, the path of the tree under test aside."""
+        return [p for p in self.cell.ps() if all(w in self.said(p) for w in words)]
 
     def commands(self, *words):
         """The same without their children: one that was forked a moment ago still has the words of its parent, and may be the start of a job."""
@@ -383,7 +391,7 @@ class World:
         if orderly:
             for p in self._others():
                 old.kill(p["pid"], signal.SIGTERM)
-            until(lambda: not [p for p in self._others() if "postgres" not in p["argv"][0]], "every process has ended in order")
+            until(lambda: not [p for p in self._others() if "postgres" not in self.said(p).partition(" ")[0]], "every process has ended in order")
         until(lambda: not [old.kill(p["pid"]) for p in self._others()], "every process is gone")
         off = time.time()
         files = _pack(self)

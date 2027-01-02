@@ -158,6 +158,19 @@ def test_a_task_runs_in_a_world(store):
         assert w.jobs()[job["id"]]["state"] == "done"
 
 
+def test_a_process_is_not_found_by_the_path_of_the_tree_under_test():
+    """The merge queue runs the suite in a folder whose path holds words that scenarios look for."""
+    path = os.sep.join(cell.TREE.split(os.sep)[-2:])
+    with world.World(store=False) as w:
+        t, _ = w.new("Alpha")
+        w.working(t)
+        worker = [p for p in w.cell.ps() if " watch " in " ".join(p["argv"]) and path in " ".join(p["argv"])]
+        assert worker, "no worker has the tree's path in its words: this shows nothing"
+        assert not w.processes(path) and not w.commands(path)
+        assert {p["pid"] for p in worker} <= {p["pid"] for p in w.processes(" watch ", t)}
+        assert path not in w.state()
+
+
 @pytest.mark.parametrize("store", [True, False], ids=["store", "files"])
 def test_no_world_waits_for_the_memory_of_this_machine(store):
     with world.World(store=store, config={"max_parallel": 2}) as w:

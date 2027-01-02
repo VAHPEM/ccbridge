@@ -114,6 +114,9 @@ Programs in the room come from the system (`/usr/bin`), never from your PATH: yo
 your own python rests on (`cell.PYTHON`), also when you run the suite in a virtual environment. That one must not lie below `/tmp`: a job's own box
 hides that folder. In a scenario never use `sys.executable` for the room.
 
+The suite also runs in a folder of the merge queue, so no scenario may depend on the path of the tree under test. Look for processes with
+`w.processes`, `w.commands` or `w.said(p)`: they have `<tree>` in that path's place.
+
 ## Races that were seen red
 
 Each on a copy of the tree with the named thing taken out; the same scenario holds with it in place.

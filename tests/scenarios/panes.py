@@ -24,7 +24,7 @@ def panes_world(**how):
 def hosts(w):
     """The pane hosts that live, each the parent of a pane's program: [(pid, the folder of the pane)]."""
     ps = {p["pid"]: p for p in w.cell.ps()}
-    return sorted((p["parent"], ps[p["parent"]]["argv"][-1]) for p in ps.values() if "/pane_agent.py" in " ".join(p["argv"]) and p["parent"] in ps)
+    return sorted((p["parent"], ps[p["parent"]]["argv"][-1]) for p in ps.values() if "/pane_agent.py" in w.said(p) and p["parent"] in ps)
 
 
 def agents(w):

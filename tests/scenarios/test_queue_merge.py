@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import world  # noqa: E402
 from marks import checks  # noqa: E402
-from merges import CONFIG, landed, merging, over, suite  # noqa: E402
+from merges import CONFIG, landed, merging, over, runner, suite  # noqa: E402
 from world import until  # noqa: E402
 
 
@@ -20,7 +20,7 @@ def start(w, t):
 
 def settled(w, t, title):
     """The merge is over: it landed and nothing of the task lives, or it did not and the task has its folder."""
-    until(lambda: not w.processes("mergeq") and over(w), "the merge is over")
+    until(lambda: not runner(w) and over(w), "the merge is over")
     job, folder = [j for j in w.jobs_of(t) if not j["ended"]], w.path(w.tasks()[t]["workdir"])
     if landed(w, title):
         assert not job, "a landed task has a worker"

@@ -50,7 +50,13 @@ def merging(w, title):
     gate = Gate(w, title)
     w.cc("merge", "enqueue", t)
     until(gate.runs, f"the tests of {title}'s batch run")
+    assert runner(w), "nobody holds the runner's lock while a batch is tested"     # else "no runner" below would say nothing
     return t, gate
+
+
+def runner(w):
+    """The live process that works on the merge queue, by its lock (docs/core/spec/merge.md, "Owns")."""
+    return w.holders(world.STATE + "/mergeq/repo/runner.lock")
 
 
 def over(w):

@@ -137,7 +137,7 @@ def test_a_worker_may_wait_for_the_end_of_a_pause():
     with world.World(store=False) as w:
         a, _ = w.new("Alpha")
         w.working(a)
-        worker = next(p for p in w.processes(" watch ", a) if "beacon" in " ".join(p["argv"]))
+        worker = next(p for p in w.processes(" watch ", a) if "beacon" in w.said(p))
         env = dict(x.split("=", 1) for x in w.path(f"/proc/{worker['pid']}/environ").read_text().split("\0") if "=" in x)
         w.cc("pause", "on")
         before = w.path(world.STATE + "/pause.json").read_text()

@@ -30,7 +30,7 @@ def lasting(w, runner, seconds=3):
 
 
 def alive(w, pids):
-    return [" ".join(p["argv"]) for p in w.cell.ps() if p["pid"] in pids]
+    return [w.said(p) for p in w.cell.ps() if p["pid"] in pids]
 
 
 @checks("CTRL-2")
